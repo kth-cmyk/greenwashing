@@ -15,5 +15,6 @@ if errorlevel 1 (
 ) else (
   ".\python\python.exe" -X utf8 collect.py --source kaca --apply>>"%LOG%" 2>&1
 )
+".\python\python.exe" -X utf8 backfill_history.py --source all --apply>>"%LOG%" 2>&1
 echo [%DATE% %TIME%] done>>"%LOG%"
 endlocal

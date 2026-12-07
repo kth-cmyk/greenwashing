@@ -14,7 +14,7 @@
 이 저장소에는 **실행 코드·테스트·문서**만 올립니다.
 
 - **포함**: Python 파이프라인·검증 엔진, Java Spring 웹앱, 테스트, `docs/`, `eval/`
-- **제외**: `greenwashing.db`(약 293MB), 수집 원본(`data/`, `inbox/`), PDF·XLSX·CSV·PPTX, 동봉 런타임(`python/`, `jre21/`, `tesseract/`), `tessdata/`(한국어 OCR용, 4장 참고), `deploy/`, `versions/`, 샘플·테스트 PDF, 발표·배포 도구
+- **제외**: `greenwashing.db`(약 302MiB), 수집 원본(`data/`, `inbox/`), PDF·XLSX·CSV·PPTX, 동봉 런타임(`python/`, `jre21/`, `tesseract/`), `tessdata/`(한국어 OCR용, 4장 참고), `deploy/`, `versions/`, 샘플·테스트 PDF, 발표·배포 도구
 - **API 키**: `config.local.example.json`을 복사해 `config.local.json`에 넣거나 `ODCLOUD_SERVICE_KEY` 환경변수를 사용합니다. `config.local.json`은 커밋하지 않습니다.
 - **참고**: `docs/` 일부 문서는 로컬 전체 작업공간 기준이라 저장소에 없는 `versions/`, `deploy/`, `test_matrix.py` 등을 언급할 수 있습니다.
 
@@ -64,21 +64,24 @@ DB와 원본 자료가 없으면 아래 4장의 "준비" 절차로 다시 만들
 | PDF 4종 + 데모 2종 (다인증/가격정보/조달등록/총괄본) | 1,699페이지 (원본 1,696 + 데모 3) | ✅ 전문 텍스트 + 인증번호 연결 |
 | 한국공기청정협회 HB마크 인증현황 | 786행 | ✅ 2026-12-04 저속 크롤링 |
 | 한국에너지공단 에너지소비효율 API (4채널) | 42,090행 | ✅ 2026-12-03 보조 수집 (창세트·변압기·삼상유도전동기·멀티히트펌프, 판정 미사용) |
+| 공공데이터포털 환경표지·환경성적표지 누락 보강 | 789 인증 (만료 583 포함) | ✅ 2026-12-07 과거 인증 보강 |
 
 **병합 결과**
 
 | 테이블 | 행 수 | 내용 |
 |---|---|---|
-| products | **168,879** | 제품(이름·업체·규격·분류, 다중 출처 병합) |
-| certifications | **61,028 고유 / 169,506 연결** | 인증(스킴·번호·유효기간·사유) |
+| products | **174,526** | 제품(이름·업체·규격·분류, 다중 출처 병합) |
+| certifications | **62,643 고유 / 175,580 연결** | 인증(스킴·번호·유효기간·사유). 이전 버전·비활성 872행 별도 보존 |
 | prices | **42,486** | 가격(중복 제거, 최신 출처 우선) |
 | carbon | **3,674** | 환경성적표지 탄소값 |
 | pdf_text | **1,699** | PDF 페이지별 전문 (원본 1,696 + 데모 3) |
 | pdf_cert_hits | **285** | PDF 속 인증번호 ↔ 제품 연결 |
 | merge_report | **139,065** | 충돌·통합 기록 (`merge_report.csv`) |
-| sources | **11 채널** | 파일·API·크롤링 수집 채널 (`source_registry`) |
+| sources | **13 채널** | 파일·API·크롤링 수집 채널 (`source_registry`) |
 
-위 표는 2026-11-26 증분 반영 후 수치입니다. 채널별 기준일·수집일시·반영일시는 사이트의 DB 현황 화면 또는 `GET /api/sources`에서 확인합니다.
+위 표는 2026-12-07 과거 인증 보강 후 수치입니다. 채널별 기준일·수집일시·반영일시는 사이트의 DB 현황 화면 또는 `GET /api/sources`에서 확인합니다.
+
+공개 API에만 남아 있던 누락 인증 789건(환경표지 627, 환경성적표지 162)을 추가했습니다. 이 중 583건은 이미 만료된 인증입니다. 기존 인증·제품은 수정하거나 비활성화하지 않았고, 같은 인증번호가 이미 있으면 건너뜁니다.
 
 **병합 규칙**
 1. **중복 제거**: 동일 CSV 2개는 완전 중복 → 1건으로 병합
@@ -117,6 +120,7 @@ DB와 원본 자료가 없으면 아래 4장의 "준비" 절차로 다시 만들
 ├─ migrate.py                     수집 스키마·이력 테이블
 ├─ repair_pdf_text.py             PDF 텍스트 복원 도구
 ├─ collect.py                     월간 증분 수집·검증·반영
+├─ backfill_history.py            공개 API에만 남은 과거 인증 중 누락분 추가
 ├─ crawl_hb.py                    HB마크 저속 크롤러
 ├─ evaluate.py                    골든셋 평가
 ├─ verify_db.py                   DB 검증
@@ -345,7 +349,7 @@ curl "http://localhost:5000/api/products/search?scheme=GR&status=valid"
 | 템플릿 | 없을 수 있는 키는 브래킷/세이프내비 접근(`result['extract']?.method`) |
 | 최후 방어 | `error.html` 전용 화면 (화이트라벨 대체) |
 
-검증 도구: `python -m unittest test_collect test_inputs test_jobs test_search` (단위 테스트 49개)
+검증 도구: `python -m unittest test_collect test_inputs test_jobs test_search` (단위 테스트 52개)
 
 ## 8-2. 커버리지·정확도·버전 보존
 
@@ -382,6 +386,7 @@ curl "http://localhost:5000/api/products/search?scheme=GR&status=valid"
 | 3 | `collect.py --source energy --apply` | 에너지소비효율 4개 채널 |
 | 4 | `crawl_hb.py --force` | KACA HB마크 저속 크롤링 |
 | 5 | `collect.py --source kaca --apply` | 위 크롤링 결과 반영 |
+| 6 | `backfill_history.py --source all --apply` | 공개 API에만 남은 누락 인증 보강 |
 
 **규칙**
 
@@ -393,6 +398,17 @@ curl "http://localhost:5000/api/products/search?scheme=GR&status=valid"
 - 에코스퀘어 파일은 자동 다운로드하지 않습니다. 최신 XLSX를 `inbox/`에 넣으면 파일명 날짜(없으면 수정일)를 기준일로 씁니다.
 - KACA는 `kth@g.seoultech.ac.kr` UA와 6~10초 간격을 지키고, 차단 우회를 하지 않습니다. 수집이 실패하면 기존 `hb_items.jsonl`을 유지합니다.
 - API 키는 `config.local.json`의 `odcloud_service_key` 또는 `ODCLOUD_SERVICE_KEY` 환경변수에서 읽습니다. 코드에 넣지 않습니다. 형식은 `config.local.example.json`을 복사해 채웁니다. 이 파일은 공유·배포 대상에서 빼야 합니다.
+- `backfill_history.py`는 기존 자료를 대체하지 않고, 인증번호가 DB에 아예 없는 건만 추가합니다. 실수로 다시 실행해도 같은 인증은 중복되지 않습니다.
+
+**공개 API가 주는 과거 범위**
+
+| API | 전체 행 | 고유 인증 | 만료 인증 | 인증 시작일 범위 | DB에 없던 인증 |
+|---|---:|---:|---:|---|---:|
+| 환경표지 15043624 | 240,695 | 8,829 | 1,403 | 2023-02-01 ~ 2026-01-30 | 627 |
+| 건설자재 15067983 | 31,439 | 4,464 | 1,016 | 2022-03-18 ~ 2026-06-10 | 0 |
+| 환경성적표지 15089157 | 3,471 | 3,343 | 211 | 2023-07-18 ~ 2026-06-30 | 162 |
+
+공개 API는 전체 인증 이력을 주지 않습니다. 위 시작일보다 오래된 인증 주기는 돌려주지 않습니다. 환경표지의 `최초인증일`은 2000년까지 있지만, 그건 현재 인증에 붙은 최초 인증 날짜 한 개이고 과거 인증 행 전체가 아닙니다. 그래서 2022년 이전의 만료 인증은 현재 API만으로 복원할 수 없습니다.
 
 **확인 위치**
 

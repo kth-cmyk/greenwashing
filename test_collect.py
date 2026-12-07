@@ -12,6 +12,7 @@ from datetime import timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import backfill_history
 import collect
 import engine
 import ingest_config as cfg
@@ -132,6 +133,31 @@ class PriorityTest(unittest.TestCase):
         can, reason = cfg.decide_apply("", "file", "2026-10-30", "file")
         self.assertFalse(can)
         self.assertEqual(reason, "기준일 없음")
+
+
+class BackfillTest(unittest.TestCase):
+    def test_only_missing_certificates(self):
+        rows = [
+            {"제품명": "기존 제품", "인증번호": "11111", "업체명": "기존 업체",
+             "인증시작일": "2024-01-01", "인증종료일": "2027-01-01"},
+            {"제품명": "과거 제품", "인증번호": "22222", "업체명": "과거 업체",
+             "인증시작일": "2023-01-01", "인증종료일": "2025-01-01"},
+            {"제품명": "현재 제품", "인증번호": "33333", "업체명": "현재 업체",
+             "인증시작일": "2025-01-01", "인증종료일": "2028-01-01"},
+        ]
+        known = {cfg.make_cert_key(cfg.SCHEME_LABEL, "11111")}
+        products = {cfg.norm_match("기존 제품") + "|" + cfg.norm_match("기존 업체")}
+        records, certs, missing, missing_records = backfill_history.summarize_gap(
+            "label", rows, known, products, "2026-12-07")
+        self.assertEqual(len(records), 3)
+        self.assertEqual(len(certs), 3)
+        self.assertEqual(set(missing), {
+            cfg.make_cert_key(cfg.SCHEME_LABEL, "22222"),
+            cfg.make_cert_key(cfg.SCHEME_LABEL, "33333"),
+        })
+        self.assertEqual(len(missing_records), 2)
+        self.assertEqual(missing[cfg.make_cert_key(cfg.SCHEME_LABEL, "22222")]["cert_end"],
+                         "2025-01-01")
 
 
 class TimeZoneTest(unittest.TestCase):
