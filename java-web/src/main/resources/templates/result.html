@@ -2,7 +2,7 @@
 <html lang="ko" xmlns:th="http://www.thymeleaf.org">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="theme-color" content="#07301F">
     <title>검증 결과 — 그린워싱 위험 신호 검증</title>
     <link rel="stylesheet" th:href="@{/css/ink/tokens.css}">
@@ -183,7 +183,8 @@
                             </span>
                         </td>
                         <td data-label="인증번호" class="num" th:text="${c.cert_no}">인증번호</td>
-                        <td data-label="유효기간" class="num" th:text="${c.cert_start} + ' ~ ' + ${c.cert_end}">2024-01-01 ~ 2027-01-01</td>
+                        <td data-label="유효기간" class="num"
+                            th:text="${(c.cert_start == null or c.cert_start == '') and (c.cert_end == null or c.cert_end == '') ? '기간 미상' : (c.cert_start ?: '—') + ' ~ ' + (c.cert_end ?: '—')}">2024-01-01 ~ 2027-01-01</td>
                         <td data-label="상태">
                             <span class="badge badge--bad"
                                   th:if="${c.cancel_date != null and c.cancel_date != ''}"
@@ -246,7 +247,7 @@
                 <div class="claim__evidence" th:if="${c.evidence != null}">
                     <span class="claim__evidence-label">대조 인증</span>
                     <span th:text="${c.evidence.scheme} + ' ' + ${c.evidence.cert_no}">환경표지 12345</span>
-                    <span th:if="${c.evidence.cert_end != null}"
+                    <span th:if="${c.evidence.cert_end != null and c.evidence.cert_end != ''}"
                           th:text="' (~' + ${c.evidence.cert_end} + ')'">(~2027-01-01)</span>
                 </div>
             </article>
@@ -317,8 +318,8 @@
 </main>
 
 <footer class="wrap footer">
-    <span>2026 건축컴퓨터프로그래밍 2조 · Python 검증 엔진 + Java 웹앱</span>
-    <span class="sys">Ink &amp; Paper · Official DB Cross-check</span>
+    <span>그린워싱 검증 · 공식 DB 근거 대조</span>
+    <span class="sys">Ink &amp; Paper</span>
 </footer>
 
 </body>

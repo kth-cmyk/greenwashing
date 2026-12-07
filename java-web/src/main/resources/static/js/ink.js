@@ -2,6 +2,27 @@
   'use strict';
 
   var MAX_UPLOAD_BYTES = 120 * 1024 * 1024;
+  var mobileQuery = window.matchMedia('(max-width: 760px)');
+  var touchQuery = window.matchMedia('(pointer: coarse)');
+
+  function syncEnvironment() {
+    var root = document.documentElement;
+    root.classList.toggle('is-mobile', mobileQuery.matches);
+    root.classList.toggle('is-touch', touchQuery.matches);
+  }
+
+  function onMediaChange(query, handler) {
+    if (typeof query.addEventListener === 'function') {
+      query.addEventListener('change', handler);
+    } else if (typeof query.addListener === 'function') {
+      query.addListener(handler);
+    }
+  }
+
+  syncEnvironment();
+  onMediaChange(mobileQuery, syncEnvironment);
+  onMediaChange(touchQuery, syncEnvironment);
+
   var progress = document.getElementById('progress');
   var fileWarning = document.getElementById('fileWarning');
   var overlay = document.getElementById('processOverlay');
@@ -262,5 +283,56 @@
         showFile();
       }
     });
+  }
+
+  /* 모바일에서는 검색 필터를 접어 두고, 활성 필터가 있으면 펼친다. */
+  var filterToggle = document.getElementById('filterToggle');
+  var filterBar = document.getElementById('filterBar');
+
+  function activeFilterCount() {
+    if (!filterBar) { return 0; }
+    var count = 0;
+    var fields = filterBar.querySelectorAll('select, input');
+    for (var i = 0; i < fields.length; i += 1) {
+      var field = fields[i];
+      if (field.tagName === 'SELECT') {
+        var value = (field.value || '').toLowerCase();
+        if (value && value !== 'all' && value !== 'name' && value !== 'asc'
+            && value !== '50') {
+          count += 1;
+        }
+      } else if (field.type !== 'hidden' && field.value && field.value.trim()) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  function filterLabel(count) {
+    return count ? '검색 필터 ' + count : '검색 필터';
+  }
+
+  function syncFilterVisibility() {
+    if (!filterToggle || !filterBar) { return; }
+    if (!mobileQuery.matches) {
+      document.documentElement.classList.remove('filters-open');
+      filterToggle.hidden = true;
+      return;
+    }
+    filterToggle.hidden = false;
+    // 결과를 먼저 보여 주고, 필터는 사용자가 열 때만 펼친다.
+    document.documentElement.classList.remove('filters-open');
+    filterToggle.setAttribute('aria-expanded', 'false');
+    filterToggle.textContent = filterLabel(activeFilterCount());
+  }
+
+  if (filterToggle && filterBar) {
+    filterToggle.addEventListener('click', function () {
+      var open = document.documentElement.classList.toggle('filters-open');
+      filterToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+      filterToggle.textContent = open ? '검색 필터 접기' : filterLabel(activeFilterCount());
+    });
+    onMediaChange(mobileQuery, syncFilterVisibility);
+    syncFilterVisibility();
   }
 })();
