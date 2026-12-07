@@ -14,7 +14,7 @@
 이 저장소에는 **실행 코드·테스트·문서**만 올립니다.
 
 - **포함**: Python 파이프라인·검증 엔진, Java Spring 웹앱, 테스트, `docs/`, `eval/`
-- **제외**: `greenwashing.db`(약 293MB), 수집 원본(`data/`, `inbox/`), PDF·XLSX·CSV·PPTX, 동봉 런타임(`python/`, `jre21/`, `tesseract/`), `tessdata/`, `deploy/`, `versions/`, 샘플·테스트 PDF, 발표·배포 도구
+- **제외**: `greenwashing.db`(약 293MB), 수집 원본(`data/`, `inbox/`), PDF·XLSX·CSV·PPTX, 동봉 런타임(`python/`, `jre21/`, `tesseract/`), `tessdata/`(한국어 OCR용, 4장 참고), `deploy/`, `versions/`, 샘플·테스트 PDF, 발표·배포 도구
 - **API 키**: `config.local.example.json`을 복사해 `config.local.json`에 넣거나 `ODCLOUD_SERVICE_KEY` 환경변수를 사용합니다. `config.local.json`은 커밋하지 않습니다.
 - **참고**: `docs/` 일부 문서는 로컬 전체 작업공간 기준이라 저장소에 없는 `versions/`, `deploy/`, `test_matrix.py` 등을 언급할 수 있습니다.
 
@@ -160,11 +160,12 @@ DB와 원본 자료가 없으면 아래 4장의 "준비" 절차로 다시 만들
 ```bash
 pip install -r requirements.txt
 ```
-스캔 이미지 PDF 검증(OCR)을 쓰려면 **Tesseract 5 이상**과 한국어 학습 데이터가 필요합니다.
-- Windows: `winget install -e --id UB-Mannheim.TesseractOCR` 후 한국어 언어팩 설치
-- Linux: `apt install tesseract-ocr tesseract-ocr-kor`
-- 저장소에는 `tessdata/`를 포함하지 않으며, 시스템 Tesseract의 학습 데이터를 사용합니다.
-- 미설치 상태에서도 앱은 안전하게 동작하고, 스캔 PDF 업로드 시 "OCR 엔진 미설치" 안내가 뜹니다.
+스캔 이미지 PDF 검증(OCR)을 쓰려면 **Tesseract 5 이상**이 필요합니다.
+- Windows: `winget install -e --id UB-Mannheim.TesseractOCR`
+- Linux: `apt install tesseract-ocr`
+- 한국어 OCR을 쓰려면 프로젝트에 `tessdata/` 폴더를 만들고 `kor.traineddata`와 `eng.traineddata`를 넣습니다. 두 파일은 https://github.com/tesseract-ocr/tessdata 에서 받습니다.
+- `tessdata/`가 없으면 OCR은 영어(`eng`)로만 동작합니다. 따라서 한국어 스캔 PDF는 글자가 제대로 인식되지 않습니다.
+- Tesseract가 없어도 앱은 실행됩니다. 이때 스캔 PDF를 올리면 "OCR 엔진 미설치" 안내가 뜹니다.
 
 Java: **JDK 21 이상** (권장: https://adoptium.net/ Temurin).
 
