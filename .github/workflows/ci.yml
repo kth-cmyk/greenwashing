@@ -32,7 +32,7 @@ jobs:
       - name: 단위 테스트
         env:
           PYTHONPATH: ${{ github.workspace }}
-        run: python -m unittest -v test_collect test_inputs test_jobs test_search
+        run: python -m unittest -v test_collect test_inputs test_jobs test_search test_ecosq
 
   java:
     name: Java build

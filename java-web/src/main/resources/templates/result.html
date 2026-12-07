@@ -167,6 +167,7 @@
                         <th scope="col">속성</th>
                         <th scope="col">인증번호</th>
                         <th scope="col">유효기간</th>
+                        <th scope="col">상태</th>
                         <th scope="col">인증사유</th>
                     </tr>
                     </thead>
@@ -183,6 +184,15 @@
                         </td>
                         <td data-label="인증번호" class="num" th:text="${c.cert_no}">인증번호</td>
                         <td data-label="유효기간" class="num" th:text="${c.cert_start} + ' ~ ' + ${c.cert_end}">2024-01-01 ~ 2027-01-01</td>
+                        <td data-label="상태">
+                            <span class="badge badge--bad"
+                                  th:if="${c.cancel_date != null and c.cancel_date != ''}"
+                                  th:text="'취소 ' + ${c.cancel_date}">취소 2026-06-25</span>
+                            <span class="muted"
+                                  th:if="${c.cancel_date == null or c.cancel_date == ''}">—</span>
+                            <div class="muted" th:if="${c.cancel_reason != null and c.cancel_reason != ''}"
+                                 th:text="'사유: ' + ${c.cancel_reason}">사유: 기 인증 내용과 다른 재료 사용</div>
+                        </td>
                         <td data-label="인증사유" class="sub" th:text="${c.cert_reason}">인증사유</td>
                     </tr>
                     </tbody>

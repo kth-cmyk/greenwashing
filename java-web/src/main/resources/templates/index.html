@@ -474,6 +474,7 @@
                         <option value="">전체</option>
                         <option value="valid" th:selected="${status == 'valid'}">유효</option>
                         <option value="expired" th:selected="${status == 'expired'}">만료</option>
+                        <option value="cancelled" th:selected="${status == 'cancelled'}">인증 취소</option>
                         <option value="unknown" th:selected="${status == 'unknown'}">기간 미상</option>
                     </select>
                 </label>
@@ -528,6 +529,7 @@
                         <th scope="col">인증</th>
                         <th scope="col">분류</th>
                         <th scope="col">인증기간</th>
+                        <th scope="col">상태</th>
                         <th scope="col">출처</th>
                     </tr>
                     </thead>
@@ -541,6 +543,11 @@
                             <span class="muted" th:text="${i['category']}">원본 분류</span>
                         </td>
                         <td class="num" th:text="${i['cert_start']} + ' ~ ' + ${i['cert_end']}">2024-01-01 ~ 2027-01-01</td>
+                        <td>
+                            <span class="badge badge--bad" th:if="${i['cancel_count'] != null and i['cancel_count'] > 0}"
+                                  th:text="'취소 ' + ${i['cancel_count']}">취소 1</span>
+                            <span class="muted" th:if="${i['cancel_count'] == null or i['cancel_count'] == 0}">—</span>
+                        </td>
                         <td class="num" th:text="'×' + ${i['n_sources']}">×3</td>
                     </tr>
                     </tbody>
@@ -739,7 +746,7 @@
                                 <span th:text="${#numbers.formatInteger(item['db_count'], 0, 'COMMA')} + '건'">0건</span>
                                 <span class="cell-note"
                                       th:text="'유효 ' + ${item['valid_count']} + ' / 만료 ' + ${item['expired_count']}
-                                             + ' / 미상 ' + ${item['unknown_count']}">유효 0 / 만료 0 / 미상 0</span>
+                                             + ' / 취소 ' + ${item['cancelled_count']} + ' / 미상 ' + ${item['unknown_count']}">유효 0 / 만료 0 / 취소 0 / 미상 0</span>
                             </td>
                             <td>
                                 <span class="badge"

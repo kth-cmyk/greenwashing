@@ -523,6 +523,12 @@ def _cert_matches_claim(cert, meta):
 
 
 def _cert_status(cert, t):
+    cancel_date = (cert.get("cancel_date") or "").strip()
+    if cancel_date:
+        if cancel_date <= t:
+            return "cancelled"
+    elif cert.get("status") == "cancelled":
+        return "cancelled"
     end = (cert.get("cert_end") or "").strip()
     if not end:
         return "unknown"
@@ -538,6 +544,8 @@ def _cert_evidence(cert):
         "cert_end": cert.get("cert_end"),
         "cert_reason": cert.get("cert_reason"),
         "cert_type": cert.get("cert_type"),
+        "cancel_date": cert.get("cancel_date"),
+        "cancel_reason": cert.get("cancel_reason"),
     }
 
 
@@ -616,6 +624,7 @@ def judge_claims(claims, certs, product_found, as_of=None):
             continue
 
         valid = [c for c in matching if _cert_status(c, t) == "valid"]
+        cancelled = [c for c in matching if _cert_status(c, t) == "cancelled"]
         unknown = [c for c in matching if _cert_status(c, t) == "unknown"]
         expired = [c for c in matching if _cert_status(c, t) == "expired"]
 
@@ -625,6 +634,17 @@ def judge_claims(claims, certs, product_found, as_of=None):
                 base, verdict="확인",
                 reason="공식 인증 확인: {} {} (~{})".format(
                     cert.get("scheme"), cert.get("cert_no") or "-", cert.get("cert_end") or "-"),
+                evidence=_cert_evidence(cert),
+            ))
+        elif cancelled:
+            cert = cancelled[0]
+            reason = "인증이 취소됨"
+            if cert.get("cancel_date"):
+                reason += " ({})".format(cert.get("cancel_date"))
+            if cert.get("cancel_reason"):
+                reason += ": {}".format(cert.get("cancel_reason"))
+            results.append(dict(
+                base, verdict="경고", reason=reason,
                 evidence=_cert_evidence(cert),
             ))
         elif unknown:
@@ -710,7 +730,8 @@ def verify_text(text, db=None):
     cert_items = []
     for cert in certs:
         item = {k: cert.get(k) for k in
-                ("scheme", "cert_no", "cert_start", "cert_end", "cert_reason", "cert_type")}
+                ("scheme", "cert_no", "cert_start", "cert_end", "cert_reason",
+                 "cert_type", "status", "cancel_date", "cancel_reason", "cancel_source")}
         item.update(taxonomy.classify_scheme(
             cert.get("scheme"), cert.get("cert_type"), cert.get("cert_reason")))
         cert_items.append(item)

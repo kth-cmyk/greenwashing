@@ -211,15 +211,25 @@ def search():
             params.extend(values)
     if status == "valid":
         where.append("EXISTS (SELECT 1 FROM certifications c WHERE c.product_id = p.id "
-                     "AND c.is_current = 1 AND c.cert_end <> '' AND c.cert_end >= ?)")
+                     "AND c.is_current = 1 AND c.status <> 'cancelled' "
+                     "AND (c.cancel_date IS NULL OR c.cancel_date = '') "
+                     "AND c.cert_end <> '' AND c.cert_end >= ?)")
         params.append(today)
     elif status == "expired":
         where.append("EXISTS (SELECT 1 FROM certifications c WHERE c.product_id = p.id "
-                     "AND c.is_current = 1 AND c.cert_end <> '' AND c.cert_end < ?)")
+                     "AND c.is_current = 1 AND c.status <> 'cancelled' "
+                     "AND (c.cancel_date IS NULL OR c.cancel_date = '') "
+                     "AND c.cert_end <> '' AND c.cert_end < ?)")
         params.append(today)
+    elif status == "cancelled":
+        where.append("EXISTS (SELECT 1 FROM certifications c WHERE c.product_id = p.id "
+                     "AND c.is_current = 1 AND (c.status = 'cancelled' "
+                     "OR (c.cancel_date IS NOT NULL AND c.cancel_date <> '')))")
     elif status == "unknown":
         where.append("EXISTS (SELECT 1 FROM certifications c WHERE c.product_id = p.id "
-                     "AND c.is_current = 1 AND (c.cert_end IS NULL OR c.cert_end = ''))")
+                     "AND c.is_current = 1 AND c.status <> 'cancelled' "
+                     "AND (c.cancel_date IS NULL OR c.cancel_date = '') "
+                     "AND (c.cert_end IS NULL OR c.cert_end = ''))")
 
     sort_map = {
         "name": "p.name COLLATE NOCASE",
@@ -249,7 +259,11 @@ def search():
         "(SELECT GROUP_CONCAT(DISTINCT c.scheme) FROM certifications c "
         "WHERE c.product_id = p.id AND c.is_current = 1) AS schemes, "
         "(SELECT COUNT(DISTINCT c.cert_key) FROM certifications c "
-        "WHERE c.product_id = p.id AND c.is_current = 1) AS cert_count "
+        "WHERE c.product_id = p.id AND c.is_current = 1) AS cert_count, "
+        "(SELECT COUNT(DISTINCT c.cert_key) FROM certifications c "
+        "WHERE c.product_id = p.id AND c.is_current = 1 "
+        "AND (c.status = 'cancelled' "
+        "OR (c.cancel_date IS NOT NULL AND c.cancel_date <> ''))) AS cancel_count "
         "FROM products p WHERE " + where_sql +
         " ORDER BY " + order_by + " LIMIT ? OFFSET ?"
     )
@@ -311,8 +325,8 @@ def product_detail(pid):
     certs = []
     for r in con.execute(
             "SELECT scheme, cert_no, cert_start, cert_end, cert_reason, cert_type, "
-            "source, status, basis_date FROM certifications "
-            "WHERE product_id = ? AND is_current = 1", (pid,)):
+            "source, status, basis_date, cancel_date, cancel_reason, cancel_source "
+            "FROM certifications WHERE product_id = ? AND is_current = 1", (pid,)):
         item = dict(r)
         item.update(taxonomy.classify_scheme(
             item.get("scheme"), item.get("cert_type"), item.get("cert_reason")))
@@ -410,6 +424,14 @@ def stats():
     for t in ("products", "prices", "carbon", "merge_report"):
         out[t] = con.execute("SELECT COUNT(*) FROM %s" % t).fetchone()[0]
     out["certifications"], out["certification_rows"] = _cert_counts(con)
+    out["cancelled_certifications"] = con.execute(
+        "SELECT COUNT(*) FROM certifications WHERE is_current = 1 "
+        "AND (status = 'cancelled' "
+        "OR (cancel_date IS NOT NULL AND cancel_date <> ''))").fetchone()[0]
+    out["cancelled_products"] = con.execute(
+        "SELECT COUNT(DISTINCT product_id) FROM certifications WHERE is_current = 1 "
+        "AND (status = 'cancelled' "
+        "OR (cancel_date IS NOT NULL AND cancel_date <> ''))").fetchone()[0]
     out["sources"] = _source_rows(con)
     out["db_size_mb"] = round(os.path.getsize(DB_PATH) / 1024 / 1024, 1)
     con.close()
@@ -434,6 +456,57 @@ def sources():
             groups.append(seen[group])
         seen[group]["items"].append(row)
     return jsonify({"count": len(rows), "items": rows, "groups": groups})
+
+
+@app.route("/api/cancellations", methods=["GET"])
+def cancellations():
+    """에코스퀘어 취소 공고에서 합친 인증취소 목록."""
+    q = request.args.get("q", "").strip()
+    scheme = request.args.get("scheme", "").strip()
+    try:
+        page = max(1, int(request.args.get("page", "1")))
+    except ValueError:
+        page = 1
+    try:
+        limit = min(200, max(10, int(request.args.get("limit", "50"))))
+    except ValueError:
+        limit = 50
+
+    where = []
+    params = []
+    if q:
+        where.append("(company LIKE ? OR product_name LIKE ? OR cert_no LIKE ? "
+                     "OR reason LIKE ?)")
+        params.extend(["%" + q + "%"] * 4)
+    if scheme:
+        where.append("scheme = ?")
+        params.append(scheme)
+    where_sql = " AND ".join(where) if where else "1"
+    con = connect()
+    con.row_factory = sqlite3.Row
+    try:
+        total = con.execute(
+            "SELECT COUNT(*) FROM ecs_cancellations WHERE " + where_sql, params).fetchone()[0]
+        pages = max(1, (total + limit - 1) // limit)
+        page = min(page, pages)
+        rows = con.execute(
+            "SELECT c.id, c.scheme, c.source_kind, c.company, c.product_name, "
+            "c.cert_type, c.cert_no, c.reason, c.cancel_date, "
+            "p.title AS source_title, p.source_url "
+            "FROM ecs_cancellations c LEFT JOIN ecs_posts p "
+            "ON p.kind = c.source_kind AND p.bbs_sn = c.source_post "
+            "WHERE " + where_sql +
+            " ORDER BY c.cancel_date DESC, c.id DESC LIMIT ? OFFSET ?",
+            params + [limit, (page - 1) * limit]).fetchall()
+    except sqlite3.OperationalError:
+        con.close()
+        return jsonify({"total": 0, "count": 0, "page": 1, "pages": 1,
+                        "items": [], "note": "ecs_cancellations 테이블 없음"})
+    con.close()
+    return jsonify({
+        "total": total, "count": len(rows), "page": page, "pages": pages,
+        "limit": limit, "items": [dict(row) for row in rows],
+    })
 
 
 @app.route("/api/certifications", methods=["GET"])

@@ -22,18 +22,22 @@ def _connect():
 def _scheme_rows(con, today):
     try:
         rows = con.execute(
-            "SELECT scheme, MAX(cert_type) AS cert_type, MAX(cert_end) AS cert_end "
+            "SELECT scheme, MAX(cert_type) AS cert_type, MAX(cert_end) AS cert_end, "
+            "MAX(cancel_date) AS cancel_date "
             "FROM certifications WHERE is_current = 1 "
             "GROUP BY cert_key, scheme"
         ).fetchall()
     except sqlite3.OperationalError:
         rows = con.execute(
-            "SELECT scheme, cert_type, cert_end FROM certifications"
+            "SELECT scheme, cert_type, cert_end, NULL AS cancel_date FROM certifications"
         ).fetchall()
     result = []
     for row in rows:
         end = (row["cert_end"] or "").strip()
-        if not end:
+        cancel = (row["cancel_date"] or "").strip()
+        if cancel:
+            status = "cancelled"
+        elif not end:
             status = "unknown"
         elif end >= today:
             status = "valid"
@@ -80,6 +84,7 @@ def _enrich_item(item, rows):
     out["db_count"] = len(matched)
     out["valid_count"] = sum(1 for row in matched if row["status"] == "valid")
     out["expired_count"] = sum(1 for row in matched if row["status"] == "expired")
+    out["cancelled_count"] = sum(1 for row in matched if row["status"] == "cancelled")
     out["unknown_count"] = sum(1 for row in matched if row["status"] == "unknown")
     out["status"] = _status(item, rows)
     out["attributes"] = list(item["attributes"])

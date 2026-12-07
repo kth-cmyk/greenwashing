@@ -14,7 +14,7 @@
 이 저장소에는 **실행 코드·테스트·문서**만 올립니다.
 
 - **포함**: Python 파이프라인·검증 엔진, Java Spring 웹앱, 테스트, `docs/`, `eval/`
-- **제외**: `greenwashing.db`(약 302MiB), 수집 원본(`data/`, `inbox/`), PDF·XLSX·CSV·PPTX, 동봉 런타임(`python/`, `jre21/`, `tesseract/`), `tessdata/`(한국어 OCR용, 4장 참고), `deploy/`, `versions/`, 샘플·테스트 PDF, 발표·배포 도구
+- **제외**: `greenwashing.db`(약 811MiB / 850MB), 수집 원본(`data/`, `inbox/`), PDF·XLSX·CSV·PPTX, 동봉 런타임(`python/`, `jre21/`, `tesseract/`), `tessdata/`(한국어 OCR용, 4장 참고), `deploy/`, `versions/`, 샘플·테스트 PDF, 발표·배포 도구
 - **API 키**: `config.local.example.json`을 복사해 `config.local.json`에 넣거나 `ODCLOUD_SERVICE_KEY` 환경변수를 사용합니다. `config.local.json`은 커밋하지 않습니다.
 - **참고**: `docs/` 일부 문서는 로컬 전체 작업공간 기준이라 저장소에 없는 `versions/`, `deploy/`, `test_matrix.py` 등을 언급할 수 있습니다.
 
@@ -65,23 +65,29 @@ DB와 원본 자료가 없으면 아래 4장의 "준비" 절차로 다시 만들
 | 한국공기청정협회 HB마크 인증현황 | 786행 | ✅ 2026-12-04 저속 크롤링 |
 | 한국에너지공단 에너지소비효율 API (4채널) | 42,090행 | ✅ 2026-12-03 보조 수집 (창세트·변압기·삼상유도전동기·멀티히트펌프, 판정 미사용) |
 | 공공데이터포털 환경표지·환경성적표지 누락 보강 | 789 인증 (만료 583 포함) | ✅ 2026-12-07 과거 인증 보강 |
+| 에코스퀘어 월별 인증현황·취소 공고 | 235 게시글 / 첨부 1.25GiB | ✅ 2026-12-07 `ecs_*` 적재 |
 
 **병합 결과**
 
 | 테이블 | 행 수 | 내용 |
 |---|---|---|
-| products | **174,526** | 제품(이름·업체·규격·분류, 다중 출처 병합) |
-| certifications | **61,817 고유 / 175,580 연결** | 인증(스킴·번호·유효기간·사유). 이전 버전·비활성 872행 별도 보존 |
+| products | **174,796** | 제품(이름·업체·규격·분류, 다중 출처 병합) |
+| certifications | **62,112 고유 / 175,875 연결** | 인증(스킴·번호·유효기간·사유). 이전 버전·비활성 872행 별도 보존 |
 | prices | **42,486** | 가격(중복 제거, 최신 출처 우선) |
 | carbon | **3,674** | 환경성적표지 탄소값 |
 | pdf_text | **1,699** | PDF 페이지별 전문 (원본 1,696 + 데모 3) |
 | pdf_cert_hits | **285** | PDF 속 인증번호 ↔ 제품 연결 |
 | merge_report | **139,065** | 충돌·통합 기록 (`merge_report.csv`) |
 | sources | **13 채널** | 파일·API·크롤링 수집 채널 (`source_registry`) |
+| ecs_label_products | **943,947** | 환경표지 월별 엑셀 통합 (중복 제거, 26,764 인증) |
+| ecs_epd_products | **43,789** | 환경성적표지 월별 엑셀 통합 (5,605 인증) |
+| ecs_cancellations | **365** | 취소 공고 (환경표지 353 + 환경성적표지 12, 사유 포함) |
 
-위 표는 2026-12-07 과거 인증 보강 후 수치입니다. 채널별 기준일·수집일시·반영일시는 사이트의 DB 현황 화면 또는 `GET /api/sources`에서 확인합니다.
+위 표는 2026-12-07 과거 인증 보강·에코스퀘어 적재 후 수치입니다. 채널별 기준일·수집일시·반영일시는 사이트의 DB 현황 화면 또는 `GET /api/sources`에서 확인합니다.
 
 공개 API에만 남아 있던 누락 인증 789건(환경표지 627, 환경성적표지 162)을 추가했습니다. 이 중 583건은 이미 만료된 인증입니다. 기존 인증·제품은 수정하거나 비활성화하지 않았고, 같은 인증번호가 이미 있으면 건너뜁니다.
+
+에코스퀘어 취소 공고 365행을 반영해 **309개 인증(309개 제품)** 을 `status='cancelled'`로 표시했습니다. 이 중 14건은 기존 인증 행을 갱신했고, 295건은 DB에 없던 인증·제품을 새로 만들었습니다. 취소 사유와 취소일은 `certifications.cancel_reason`, `certifications.cancel_date`에 남습니다.
 
 **병합 규칙**
 1. **중복 제거**: 동일 CSV 2개는 완전 중복 → 1건으로 병합
@@ -121,6 +127,13 @@ DB와 원본 자료가 없으면 아래 4장의 "준비" 절차로 다시 만들
 ├─ repair_pdf_text.py             PDF 텍스트 복원 도구
 ├─ collect.py                     월간 증분 수집·검증·반영
 ├─ backfill_history.py            공개 API에만 남은 과거 인증 중 누락분 추가
+├─ ecosq_api.py                   에코스퀘어 게시판·첨부파일 클라이언트
+├─ ecosq_collect.py               인증현황·취소 공고 게시글과 첨부 수집
+├─ ecosq_parse.py                 월별 엑셀·취소 PDF/HWP 파싱
+├─ ecosq_ingest.py                ecs_* 테이블 적재 (중복 제거)
+├─ ecosq_apply.py                 취소 공고를 products/certifications에 반영
+├─ ecosq_report.py                적재 결과 요약
+├─ hwp5_content.py                HWP → content.xml (pyhwp, 검증 끔)
 ├─ crawl_hb.py                    HB마크 저속 크롤러
 ├─ evaluate.py                    골든셋 평가
 ├─ verify_db.py                   DB 검증
@@ -129,6 +142,7 @@ DB와 원본 자료가 없으면 아래 4장의 "준비" 절차로 다시 만들
 ├─ test_inputs.py                 입력 추출·URL 보안 테스트
 ├─ test_jobs.py                   작업 취소 테스트
 ├─ test_search.py                 검색 필터·정렬·페이지 테스트
+├─ test_ecosq.py                  에코스퀘어 파싱·취소 판정 테스트
 ├─ eval/
 │   ├─ build_golden.py
 │   ├─ golden_set.jsonl
@@ -214,6 +228,7 @@ DB와 원본 자료는 저장소에 없으므로, 처음 구축하려면 별도�
 | GET | `/api/stats` | DB 통계 + 출처 카드용 채널 상태 |
 | GET | `/api/sources` | 수집 채널별 기준일·수집일시·반영일시·건수·상태 |
 | GET | `/api/certifications` | 인증 32종 검색. `q`, `scope`, `attribute`, `support` |
+| GET | `/api/cancellations` | 에코스퀘어 취소 공고 목록. `q`, `scheme`, `page`, `limit` |
 | GET | `/api/coverage` | 핵심 5종·범위별·국내·전체 커버리지 |
 | GET | `/api/accuracy` | 골든셋 정확도 리포트 (`eval/accuracy.json`) |
 
@@ -229,6 +244,7 @@ curl -X POST -H "Content-Type: application/json" \
 curl "http://localhost:5000/api/certifications?q=HB"
 curl "http://localhost:5000/api/coverage"
 curl "http://localhost:5000/api/products/search?scheme=GR&status=valid"
+curl "http://localhost:5000/api/cancellations?q=PF보드"
 ```
 
 검증 응답에는 `as_of`가 포함됩니다. 이 값은 인증 유효기간을 판정한 한국 시간(KST) 기준 날짜입니다.
@@ -349,7 +365,7 @@ curl "http://localhost:5000/api/products/search?scheme=GR&status=valid"
 | 템플릿 | 없을 수 있는 키는 브래킷/세이프내비 접근(`result['extract']?.method`) |
 | 최후 방어 | `error.html` 전용 화면 (화이트라벨 대체) |
 
-검증 도구: `python -m unittest test_collect test_inputs test_jobs test_search` (단위 테스트 52개)
+검증 도구: `python -m unittest test_collect test_inputs test_jobs test_search test_ecosq` (단위 테스트 60개)
 
 ## 8-2. 커버리지·정확도·버전 보존
 
@@ -418,3 +434,76 @@ curl "http://localhost:5000/api/products/search?scheme=GR&status=valid"
 - 사이트 DB 현황의 데이터 출처 카드에 채널별 기준일·수집일시·반영일시·건수·상태가 표시됩니다.
 
 에너지 API 전체 수집은 약 1~2시간, KACA 상세 크롤링은 약 1.5~2시간 걸립니다. 작업은 로그온 상태에서 실행되므로 3시에 PC가 꺼져 있으면 다음 로그온 후 `StartWhenAvailable` 설정에 따라 실행됩니다.
+
+## 11. 에코스퀘어 인증취소·과거 인증현황
+
+공개 API가 2022~2023년 이후만 돌려주기 때문에, 그 이전에 발급·취소된 인증은 에코스퀘어 게시판의 월별 엑셀과 취소 공고로 보강합니다.
+
+| 게시판 | 게시글 | 기간 | 첨부 |
+|---|---:|---|---|
+| 환경표지 인증제품현황 (BBS0144) | 178 | 2012-04-30 ~ 2026-11-30 | 월별 XLSX/XLS |
+| 환경표지 인증취소현황 (BBS0146) | 38 | 2020-12 ~ 2023-11 | 취소 공고 PDF/HWP |
+| 환경성적표지 인증제품현황 (BBS0077) | 19 | 2023-11-29 ~ 2026-11-30 | 월별 XLSX + 취소 공고 PDF |
+
+2026-12-07 현재 BBS0144 목록 API는 178건을 돌려줍니다. 화면에서 본 187건은 작성 시점이나 캐시에 따른 차이일 수 있어, 현재 목록 178건을 모두 받았습니다. 취소 게시판 38건과 환경성적표지 19건을 더해 총 235개 게시글을 확인했습니다.
+
+**수집·적재**
+
+```bat
+python ecosq_collect.py --all
+python ecosq_ingest.py --apply
+python ecosq_apply.py --apply
+python ecosq_report.py --csv-dir data/ecosq/merged
+```
+
+`--csv-dir`를 주면 `ecs_label_products.csv`, `ecs_epd_products.csv`, `ecs_cancellations.csv`를 만들어 엑셀에서 바로 열 수 있습니다.
+
+- `ecosq_collect.py`는 게시글 목록·상세와 첨부파일을 `data/ecosq/`에 받습니다. 이미 받은 파일은 크기와 SHA-256이 맞으면 건너뜁니다.
+- `ecosq_ingest.py`는 월별 엑셀을 제품·인증 단위로 합칩니다. 같은 제품이 여러 달에 나오면 `first_seen`·`last_seen`·`seen_count`만 늘어나고 행이 중복되지 않습니다.
+- `ecosq_apply.py`는 취소 공고를 `certifications`에 반영합니다. 인증번호가 같은 기존 인증은 `status='cancelled'`, `is_active=0`으로 바꾸고 `cancel_date`·`cancel_reason`·`cancel_source`를 채웁니다. DB에 없던 인증은 제품과 인증 행을 새로 만들고 취소 상태로 둡니다.
+
+**추가 테이블**
+
+| 테이블 | 내용 |
+|---|---|
+| `ecs_posts` | 게시글 제목·등록일·본문·원문 URL |
+| `ecs_attachments` | 첨부파일 이름·크기·SHA-256·로컬 경로 |
+| `ecs_snapshots` | 월별 파일별 파싱 행 수·고유 행 수·오류 |
+| `ecs_label_products` | 환경표지 월별 엑셀을 합친 제품·인증 (중복 제거) |
+| `ecs_epd_products` | 환경성적표지 월별 엑셀을 합친 제품·인증 (중복 제거) |
+| `ecs_cancellations` | 취소 공고 1행 단위 (기업·제품·인증번호·사유·취소일) |
+
+**적재 결과 (2026-12-07)**
+
+| 항목 | 건수 |
+|---|---:|
+| 게시글 / 첨부 / 스냅샷 | 235 / 235 / 235 |
+| 환경표지 통합 제품 | 943,947 (26,764 인증) |
+| 환경성적표지 통합 제품 | 43,789 (5,605 인증) |
+| 취소 공고 행 | 365 (환경표지 353 / 환경성적표지 12) |
+| 취소 반영 인증·제품 | 309 / 309 |
+
+**검증 화면**
+
+- 검색 상태 필터에 `인증 취소`가 추가됩니다.
+- 취소된 인증이 있는 제품은 검색 결과에 `취소 N` 배지가 붙습니다.
+- `verify_text()`는 취소된 인증을 `경고`로 판정하고 `인증이 취소됨 (취소일): 사유`를 표시합니다.
+- 기존 유효 인증이 함께 있으면 그 인증을 먼저 사용합니다. 취소는 유효 인증이 없을 때 경고로 올라옵니다.
+
+**HWP 변환**
+
+환경표지 취소 공고 중 21건은 HWP입니다. `pyhwp`가 설치된 Python과 `hwp5_content.py`가 필요합니다. `hwp5_content.py`는 pyhwp의 ODT 검증을 끄고 `content.xml`만 뽑아 표를 읽습니다.
+
+```bat
+set PYHWP_PYTHON=C:\Python314\python.exe
+set PYHWP_PATH=C:\path\to\pyhwp\site-packages
+python ecosq_ingest.py --apply
+```
+
+설치하지 않았으면 해당 게시글만 실패로 남고 나머지는 적재합니다. 나중에 `python ecosq_ingest.py --apply`를 다시 실행하면 실패한 게시글만 다시 처리합니다.
+
+**주의**
+
+- 2022년 이전 인증은 공개 API에 없지만, 월별 엑셀 스냅샷에는 남아 있습니다. 다만 2012~2014년 초기 파일 일부는 인증번호 열이 없어 제품명·업체명·기간으로만 남습니다.
+- 취소 공고에 인증번호가 없으면 제품명·업체명으로 인증 행을 만들고 `cert_no`를 비워 둡니다.
+- 원본 첨부파일은 `data/ecosq/`에 두며 공개 저장소에는 올리지 않습니다.

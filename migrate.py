@@ -135,6 +135,7 @@ def create_tables(con):
         CREATE INDEX IF NOT EXISTS idx_cert_key_pid ON certifications(cert_key, product_id);
         CREATE INDEX IF NOT EXISTS idx_cert_match ON certifications(cert_match, is_current);
         CREATE INDEX IF NOT EXISTS idx_cert_active ON certifications(is_active);
+        CREATE INDEX IF NOT EXISTS idx_cert_cancel ON certifications(cancel_date);
         CREATE INDEX IF NOT EXISTS idx_products_active ON products(is_active);
         CREATE INDEX IF NOT EXISTS idx_products_category_group ON products(category_group);
         CREATE INDEX IF NOT EXISTS idx_epd_key ON epd_impacts(cert_key);
@@ -318,6 +319,9 @@ def main():
         add_column(con, "certifications", "last_seen_run", "TEXT")
         add_column(con, "certifications", "row_hash", "TEXT")
         add_column(con, "certifications", "source_id", "TEXT")
+        add_column(con, "certifications", "cancel_date", "TEXT")
+        add_column(con, "certifications", "cancel_reason", "TEXT")
+        add_column(con, "certifications", "cancel_source", "TEXT")
 
         print("테이블 생성")
         create_tables(con)
