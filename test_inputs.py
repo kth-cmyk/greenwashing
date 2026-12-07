@@ -261,6 +261,7 @@ class ApiInputTest(unittest.TestCase):
         self.assertEqual(result.status_code, 200)
         body = result.get_json()
         self.assertIn("claims", body)
+        self.assertRegex(body.get("as_of", ""), r"^\d{4}-\d{2}-\d{2}$")
         self.assertEqual(body.get("extract", {}).get("method"), "html")
 
     def test_unsupported_upload(self):

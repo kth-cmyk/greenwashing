@@ -8,6 +8,7 @@
 import os
 import sys
 import unittest
+from datetime import timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -131,6 +132,14 @@ class PriorityTest(unittest.TestCase):
         can, reason = cfg.decide_apply("", "file", "2026-10-30", "file")
         self.assertFalse(can)
         self.assertEqual(reason, "기준일 없음")
+
+
+class TimeZoneTest(unittest.TestCase):
+    def test_kst_offset(self):
+        self.assertEqual(engine.now().utcoffset(), timedelta(hours=9))
+
+    def test_today_format(self):
+        self.assertRegex(engine.today(), r"^\d{4}-\d{2}-\d{2}$")
 
 
 class InboxTest(unittest.TestCase):

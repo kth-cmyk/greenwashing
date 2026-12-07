@@ -1,6 +1,9 @@
 # 검증 엔진 + Flask API
 flask
 flask-cors
+
+# 시간대 데이터 — Windows·slim 컨테이너에서 Asia/Seoul 사용
+tzdata
 pandas
 openpyxl
 lxml

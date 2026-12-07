@@ -14,7 +14,13 @@ import re
 import shutil
 import sqlite3
 from collections import Counter
-from datetime import date
+from datetime import datetime, timedelta, timezone
+
+try:
+    from zoneinfo import ZoneInfo
+    KST = ZoneInfo("Asia/Seoul")
+except Exception:  # tzdata가 없는 환경 (Windows 기본 Python, slim 컨테이너 등)
+    KST = timezone(timedelta(hours=9), "KST")
 
 import ingest_config as cfg
 import job_control
@@ -192,8 +198,14 @@ def extract_pdf_text(data, max_pages=40):
 
 
 
+def now():
+    """한국 시간(KST) 기준 현재 시각."""
+    return datetime.now(KST)
+
+
 def today():
-    return date.today().isoformat()
+    """인증 유효기간 판정에 쓰는 한국 시간 기준 날짜."""
+    return now().date().isoformat()
 
 
 # ---------------------------------------------------------------------------
@@ -539,10 +551,10 @@ def _unable_reason(meta):
     return ""
 
 
-def judge_claims(claims, certs, product_found):
+def judge_claims(claims, certs, product_found, as_of=None):
     """각 주장을 DB 인증정보와 대조해 확인/주의/경고/판정 불가로 나눈다."""
     results = []
-    t = today()
+    t = as_of or today()
 
     for claim in claims:
         name = claim["claim"]
@@ -639,6 +651,7 @@ def verify_text(text, db=None):
     if db is None:
         db = DB()
 
+    as_of = today()
     text = repair_doubled(str(text))
     language = detect_language(text)
 
@@ -676,7 +689,7 @@ def verify_text(text, db=None):
 
     # 3) 주장 추출 & 판정
     claims = extract_claims(text)
-    verdicts = judge_claims(claims, certs, product is not None)
+    verdicts = judge_claims(claims, certs, product is not None, as_of=as_of)
 
     confirm = sum(1 for v in verdicts if v["verdict"] == "확인")
     caution = sum(1 for v in verdicts if v["verdict"] == "주의")
@@ -711,6 +724,7 @@ def verify_text(text, db=None):
     ]
 
     result = {
+        "as_of": as_of,
         "language": language,
         "language_label": LANGUAGE_LABEL.get(language, language),
         "char_count": len(text),

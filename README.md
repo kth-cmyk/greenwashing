@@ -227,6 +227,8 @@ curl "http://localhost:5000/api/coverage"
 curl "http://localhost:5000/api/products/search?scheme=GR&status=valid"
 ```
 
+검증 응답에는 `as_of`가 포함됩니다. 이 값은 인증 유효기간을 판정한 한국 시간(KST) 기준 날짜입니다.
+
 **오류 응답** — HTTP 400/500 + `{"code", "error"}` (Java는 상태코드와 error 키를 모두 검사해 배너로 안내):
 
 | code | 상황 |

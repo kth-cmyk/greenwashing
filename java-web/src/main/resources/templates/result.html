@@ -38,6 +38,8 @@
             <span class="chip" th:if="${result['extract']?.method == 'ocr'}"
                   th:text="'OCR · ' + ${result['extract']?.ocr_pages} + '쪽'">OCR</span>
             <span class="chip" th:if="${result['cert_number_verified']}">인증번호 직접 확인</span>
+            <span class="chip" th:if="${result['as_of'] != null}"
+                  th:text="'검증 기준일 ' + ${result['as_of']} + ' (KST)'">검증 기준일 2026-12-07 (KST)</span>
         </div>
     </div>
 </header>
