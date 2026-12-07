@@ -1,0 +1,30 @@
+plugins {
+	id 'java'
+	id 'org.springframework.boot' version '3.5.0'
+	id 'io.spring.dependency-management' version '1.1.7'
+}
+
+group = 'com.greenwash'
+version = '0.0.1-SNAPSHOT'
+description = 'greenwashing-verification-web'
+
+repositories {
+	mavenCentral()
+}
+
+dependencies {
+	implementation 'org.springframework.boot:spring-boot-starter-web'
+	implementation 'org.springframework.boot:spring-boot-starter-thymeleaf'
+	testImplementation 'org.springframework.boot:spring-boot-starter-test'
+	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+// 시스템에 설치된 JDK(21 이상)로 빌드하되, 바이트코드는 Java 21 호환으로 생성한다.
+// (JDK 21/25 어느 쪽이 설치돼 있어도 gradlew build 가 동작)
+tasks.withType(JavaCompile).configureEach {
+	options.release = 21
+}
+
+tasks.named('test') {
+	useJUnitPlatform()
+}

@@ -1,0 +1,461 @@
+﻿# -*- coding: utf-8 -*-
+"""
+api.py — 그린워싱 검증 REST API 서버 (Flask)
+
+엔드포인트
+  GET  /api/health                  서버 상태
+  POST /api/verify                  카탈로그 검증 (파일 업로드 또는 텍스트)
+  POST /api/fetch-url               사용자가 지정한 URL 1개에서 검증 텍스트 추출
+  GET  /api/products/search?q=      제품 검색 (scheme, status, cert_no 필터)
+  GET  /api/products/<id>           제품 상세 (인증/가격/탄소)
+  GET  /api/stats                   DB 통계
+  GET  /api/sources                 수집 채널별 기준일·수집일시·반영일시·상태
+  GET  /api/certifications          인증 목록 검색 (q, scope, attribute, support)
+  GET  /api/coverage                인증 커버리지
+  GET  /api/accuracy                정확도 평가 리포트
+
+실행: python api.py  (기본 포트 5000)
+"""
+
+import os
+import sys
+
+# 포터블(embeddable) 파이썬은 스크립트 폴더를 sys.path에 넣지 않으므로 직접 보장
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import html
+import io
+import sqlite3
+
+from flask import Flask, request, jsonify
+from flask_cors import CORS
+
+import coverage as coverage_data
+import engine
+import ingest_config as ingest
+import input_readers
+import job_control
+import product_categories
+import taxonomy
+import web_fetch
+
+app = Flask(__name__)
+CORS(app)  # Java(Spring) 등 다른 출처에서의 호출 허용
+
+DB_PATH = engine.DB_PATH
+CON_TIMEOUT = 60  # PDF 추출 등 쓰기 작업과 충돌 방지용 대기(초)
+
+
+def connect():
+    return sqlite3.connect(DB_PATH, timeout=CON_TIMEOUT)
+
+
+def request_job_id():
+    return (request.headers.get("X-Job-Id") or request.form.get("jobId") or "").strip()
+
+
+def cancelled_response():
+    return jsonify({"code": "cancelled", "error": "처리 취소됨"}), 499
+
+
+@app.route("/api/jobs/<job_id>/cancel", methods=["POST"])
+def cancel_job(job_id):
+    """브라우저의 취소 요청. OCR/PDF 처리 중간에 확인된다."""
+    job_control.cancel(job_id)
+    return jsonify({"cancelled": True, "job_id": job_id})
+
+
+def read_upload():
+    """업로드 파일(및 text 파라미터)에서 검증용 텍스트를 읽는다.
+
+    반환: (text, extra) — extra에는 추출 방법·글자 수·경고가 담긴다.
+    텍스트를 만들 수 없으면 (None, {"code","message"}) 를 돌려준다.
+    """
+    if "file" in request.files:
+        f = request.files["file"]
+        raw = f.read()
+        name = f.filename or ""
+        allow_ocr = request.args.get("ocr", "1") != "0"
+        try:
+            info = input_readers.extract_any(
+                raw, filename=name, content_type=f.mimetype or "",
+                allow_ocr=allow_ocr)
+        except input_readers.InputError as error:
+            return None, {"code": error.code, "message": error.message}
+        extra = {key: value for key, value in info.items() if key != "text"}
+        return info["text"], extra
+    text = request.form.get("text", "")
+    if text:
+        return text, {}
+    data = request.get_json(silent=True) or {}
+    return data.get("text", ""), {}
+
+
+@app.route("/api/fetch-url", methods=["POST"])
+def fetch_url_api():
+    """사용자가 지정한 URL 1개만 읽는다. 링크 탐색은 하지 않는다."""
+    data = request.get_json(silent=True) or request.form
+    url = str(data.get("url") or "").strip()
+    if not url:
+        return jsonify({"code": "url_invalid", "error": "URL을 입력해 주세요."}), 400
+    job_id = request_job_id()
+    job_control.start(job_id)
+    try:
+        result = web_fetch.fetch_url(url)
+        job_control.raise_if_cancelled()
+        return jsonify(result)
+    except job_control.Cancelled:
+        return cancelled_response()
+    except web_fetch.WebFetchError as error:
+        return jsonify(error.as_dict()), error.status
+    except Exception as error:
+        return jsonify({"code": "url_error",
+                        "error": "페이지를 읽는 중 오류가 발생했습니다: {}".format(error)}), 500
+    finally:
+        job_control.finish(job_id)
+
+
+@app.route("/api/health", methods=["GET"])
+def health():
+    try:
+        con = connect()
+        n = con.execute("SELECT COUNT(*) FROM products").fetchone()[0]
+        con.close()
+        return jsonify({"status": "ok", "products": n})
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+
+@app.route("/api/verify", methods=["POST"])
+def verify():
+    job_id = request_job_id()
+    job_control.start(job_id)
+    try:
+        text, extra = read_upload()
+        if text is None:
+            return jsonify({"code": extra.get("code", "no_text"), "error": extra.get("message", "")}), 400
+        if not text.strip():
+            return jsonify({"code": "no_text",
+                            "error": "검증할 텍스트가 없습니다. file 또는 text를 보내세요."}), 400
+        job_control.raise_if_cancelled()
+        result = engine.verify_text(text)
+        job_control.raise_if_cancelled()
+        if extra:
+            result["extract"] = extra
+        return jsonify(result)
+    except job_control.Cancelled:
+        return cancelled_response()
+    except Exception as e:
+        return jsonify({"code": "engine_error", "error": str(e)}), 500
+    finally:
+        job_control.finish(job_id)
+
+
+@app.route("/api/products/search", methods=["GET"])
+def search():
+    q = request.args.get("q", "").strip()
+    scheme = request.args.get("scheme", "").strip()
+    status = request.args.get("status", "").strip()
+    cert_no = request.args.get("cert_no", "").strip()
+    category = request.args.get("category", "").strip()
+    scope = request.args.get("scope", "all").strip() or "all"
+    sort = request.args.get("sort", "name").strip() or "name"
+    order = request.args.get("order", "asc").strip().lower() or "asc"
+    try:
+        page = max(1, int(request.args.get("page", "1")))
+    except ValueError:
+        page = 1
+    try:
+        limit = int(request.args.get("limit", "50"))
+    except ValueError:
+        limit = 50
+    limit = min(200, max(10, limit))
+
+    if not any((q, scheme, status, cert_no, category)):
+        return jsonify({"error": "검색어 또는 필터가 필요합니다."}), 400
+    if category and category not in product_categories.LABELS:
+        return jsonify({"error": "알 수 없는 제품 분류입니다."}), 400
+
+    today = engine.today()
+    where = []
+    params = []
+    if q:
+        scope = scope if scope in ("name", "company", "model") else "all"
+        if scope == "name":
+            where.append("p.name LIKE ?")
+            params.append("%" + q + "%")
+        elif scope == "company":
+            where.append("p.company LIKE ?")
+            params.append("%" + q + "%")
+        elif scope == "model":
+            where.append("p.model LIKE ?")
+            params.append("%" + q + "%")
+        else:
+            where.append("(p.name LIKE ? OR p.company LIKE ? OR p.model LIKE ?)")
+            params.extend(["%" + q + "%", "%" + q + "%", "%" + q + "%"])
+    if category:
+        where.append("p.category_group = ?")
+        params.append(category)
+    if scheme:
+        where.append("EXISTS (SELECT 1 FROM certifications c WHERE c.product_id = p.id "
+                     "AND c.is_current = 1 AND c.scheme = ?)")
+        params.append(scheme)
+    if cert_no:
+        values = sorted(ingest.lookup_values(cert_no))
+        if not values:
+            where.append("0")
+        else:
+            marks = ",".join("?" for _ in values)
+            where.append("EXISTS (SELECT 1 FROM certifications c WHERE c.product_id = p.id "
+                         "AND c.is_current = 1 AND c.cert_match IN (" + marks + "))")
+            params.extend(values)
+    if status == "valid":
+        where.append("EXISTS (SELECT 1 FROM certifications c WHERE c.product_id = p.id "
+                     "AND c.is_current = 1 AND c.cert_end <> '' AND c.cert_end >= ?)")
+        params.append(today)
+    elif status == "expired":
+        where.append("EXISTS (SELECT 1 FROM certifications c WHERE c.product_id = p.id "
+                     "AND c.is_current = 1 AND c.cert_end <> '' AND c.cert_end < ?)")
+        params.append(today)
+    elif status == "unknown":
+        where.append("EXISTS (SELECT 1 FROM certifications c WHERE c.product_id = p.id "
+                     "AND c.is_current = 1 AND (c.cert_end IS NULL OR c.cert_end = ''))")
+
+    sort_map = {
+        "name": "p.name COLLATE NOCASE",
+        "company": "p.company COLLATE NOCASE",
+        "category": "p.category_group, p.name COLLATE NOCASE",
+        "cert_end": "p.cert_end",
+        "sources": "p.n_sources",
+    }
+    if sort not in sort_map:
+        sort = "name"
+    if order not in ("asc", "desc"):
+        order = "asc"
+    order_sql = "DESC" if order == "desc" else "ASC"
+    order_by = sort_map.get(sort, sort_map["name"]) + " " + order_sql
+
+    con = connect()
+    con.row_factory = sqlite3.Row
+    where_sql = " AND ".join(where) if where else "1"
+    total = con.execute(
+        "SELECT COUNT(*) FROM products p WHERE " + where_sql, params).fetchone()[0]
+    pages = max(1, (total + limit - 1) // limit)
+    page = min(page, pages)
+    offset = (page - 1) * limit
+    sql = (
+        "SELECT p.id, p.name, p.company, p.category, p.category_group, "
+        "p.cert_start, p.cert_end, p.n_sources, "
+        "(SELECT GROUP_CONCAT(DISTINCT c.scheme) FROM certifications c "
+        "WHERE c.product_id = p.id AND c.is_current = 1) AS schemes, "
+        "(SELECT COUNT(DISTINCT c.cert_key) FROM certifications c "
+        "WHERE c.product_id = p.id AND c.is_current = 1) AS cert_count "
+        "FROM products p WHERE " + where_sql +
+        " ORDER BY " + order_by + " LIMIT ? OFFSET ?"
+    )
+    rows = con.execute(sql, params + [limit, offset]).fetchall()
+    con.close()
+    items = []
+    for row in rows:
+        item = dict(row)
+        # 원본 API에 남아 있는 &sbquo; 같은 HTML 엔티티를 화면 표시용으로 정리한다.
+        for field in ("name", "company"):
+            if item.get(field):
+                item[field] = html.unescape(item[field])
+        item["category_label"] = product_categories.label(item.get("category_group"))
+        items.append(item)
+    return jsonify({
+        "query": q,
+        "filters": {"scheme": scheme, "status": status, "cert_no": cert_no,
+                    "category": category, "scope": scope, "sort": sort,
+                    "order": order, "page": page, "limit": limit},
+        "total": total,
+        "count": len(items),
+        "page": page,
+        "pages": pages,
+        "limit": limit,
+        "items": items,
+    })
+
+
+@app.route("/api/product-categories", methods=["GET"])
+def product_category_counts():
+    con = connect()
+    counts = {row[0]: row[1] for row in con.execute(
+        "SELECT category_group, COUNT(*) FROM products GROUP BY category_group")}
+    total = con.execute("SELECT COUNT(*) FROM products").fetchone()[0]
+    con.close()
+    items = [
+        {"key": key, "label": label, "count": counts.get(key, 0)}
+        for key, label in product_categories.GROUPS
+    ]
+    return jsonify({"total": total, "items": items})
+
+
+@app.route("/api/products/<int:pid>", methods=["GET"])
+def product_detail(pid):
+    con = connect()
+    con.row_factory = sqlite3.Row
+    p = con.execute("SELECT * FROM products WHERE id = ?", (pid,)).fetchone()
+    if not p:
+        con.close()
+        return jsonify({"error": "제품 없음"}), 404
+    out = dict(p)
+    out["extra"] = {}
+    if p["extra"]:
+        import json
+        try:
+            out["extra"] = json.loads(p["extra"])
+        except Exception:
+            pass
+    certs = []
+    for r in con.execute(
+            "SELECT scheme, cert_no, cert_start, cert_end, cert_reason, cert_type, "
+            "source, status, basis_date FROM certifications "
+            "WHERE product_id = ? AND is_current = 1", (pid,)):
+        item = dict(r)
+        item.update(taxonomy.classify_scheme(
+            item.get("scheme"), item.get("cert_type"), item.get("cert_reason")))
+        certs.append(item)
+    out["certifications"] = certs
+    out["prices"] = [dict(r) for r in con.execute(
+        "SELECT price, vat, unit, stage, region, source FROM prices WHERE product_id = ? LIMIT 20",
+        (pid,))]
+    out["carbon"] = [dict(r) for r in con.execute(
+        "SELECT cert_no, cert_type, carbon_value, carbon_unit, source "
+        "FROM carbon WHERE product_id = ? LIMIT 20", (pid,))]
+    con.close()
+    return jsonify(out)
+
+
+SOURCE_STATUS_LABEL = {
+    "ok": "반영 완료",
+    "unchanged": "변경 없음",
+    "skipped": "건너뜀",
+    "failed": "검증 실패",
+    "dry_run": "미리보기",
+    "cross_check": "교차확인",
+    "migrated": "기존 DB 이관",
+}
+KIND_LABEL = {"file": "파일", "api": "API", "crawl": "크롤링"}
+
+
+def _short_time(value):
+    if not value:
+        return ""
+    return str(value).replace("T", " ")[:16]
+
+
+def _source_rows(con):
+    con.row_factory = sqlite3.Row
+    try:
+        rows = [dict(r) for r in con.execute(
+            "SELECT source_id, source_group, name, kind, priority, enabled, "
+            "basis_date, collected_at, applied_at, last_status, record_count, "
+            "is_authoritative, note FROM source_registry "
+            "ORDER BY enabled DESC, priority, is_authoritative DESC, source_id")]
+    except sqlite3.OperationalError:
+        rows = [{
+            "source_id": "legacy_{}".format(index),
+            "source_group": "",
+            "name": row["file"],
+            "kind": "file",
+            "priority": 100,
+            "enabled": 1,
+            "basis_date": "",
+            "collected_at": "",
+            "applied_at": "",
+            "last_status": "ok",
+            "record_count": row["records"],
+            "is_authoritative": 0,
+            "note": row["note"] or "",
+        } for index, row in enumerate(con.execute(
+            "SELECT file, records, note FROM sources"))]
+    for row in rows:
+        row["enabled"] = bool(row["enabled"])
+        row["is_authoritative"] = bool(row["is_authoritative"])
+        row["record_count"] = row["record_count"] or 0
+        row["file"] = row["name"]
+        row["records"] = row["record_count"]
+        row["basis_display"] = row["basis_date"] or ""
+        row["collected_display"] = _short_time(row["collected_at"])
+        row["applied_display"] = _short_time(row["applied_at"])
+        row["kind_label"] = KIND_LABEL.get(row["kind"], row["kind"])
+        if not row["enabled"]:
+            row["status_label"] = "수집 불가"
+        else:
+            row["status_label"] = SOURCE_STATUS_LABEL.get(
+                row["last_status"], "수집 전")
+    return rows
+
+
+def _cert_counts(con):
+    try:
+        unique = con.execute(
+            "SELECT COUNT(DISTINCT cert_key) FROM certifications "
+            "WHERE is_current = 1").fetchone()[0]
+        rows = con.execute(
+            "SELECT COUNT(*) FROM certifications WHERE is_current = 1"
+        ).fetchone()[0]
+    except sqlite3.OperationalError:
+        unique = con.execute("SELECT COUNT(*) FROM certifications").fetchone()[0]
+        rows = unique
+    return unique, rows
+
+
+@app.route("/api/stats", methods=["GET"])
+def stats():
+    con = connect()
+    out = {}
+    for t in ("products", "prices", "carbon", "merge_report"):
+        out[t] = con.execute("SELECT COUNT(*) FROM %s" % t).fetchone()[0]
+    out["certifications"], out["certification_rows"] = _cert_counts(con)
+    out["sources"] = _source_rows(con)
+    out["db_size_mb"] = round(os.path.getsize(DB_PATH) / 1024 / 1024, 1)
+    con.close()
+    return jsonify(out)
+
+
+@app.route("/api/sources", methods=["GET"])
+def sources():
+    con = connect()
+    rows = _source_rows(con)
+    con.close()
+    groups = []
+    seen = {}
+    for row in rows:
+        group = row["source_group"] or "legacy"
+        if group not in seen:
+            seen[group] = {
+                "group": group,
+                "name": ingest.GROUPS.get(group, {}).get("name", group),
+                "items": [],
+            }
+            groups.append(seen[group])
+        seen[group]["items"].append(row)
+    return jsonify({"count": len(rows), "items": rows, "groups": groups})
+
+
+@app.route("/api/certifications", methods=["GET"])
+def certifications():
+    return jsonify(coverage_data.certification_catalog(
+        q=request.args.get("q", ""),
+        scope=request.args.get("scope", ""),
+        attribute=request.args.get("attribute", ""),
+        support=request.args.get("support", ""),
+    ))
+
+
+@app.route("/api/coverage", methods=["GET"])
+def coverage():
+    return jsonify(coverage_data.coverage())
+
+
+@app.route("/api/accuracy", methods=["GET"])
+def accuracy():
+    return jsonify(coverage_data.accuracy())
+
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=5000, debug=False, threaded=True)
+

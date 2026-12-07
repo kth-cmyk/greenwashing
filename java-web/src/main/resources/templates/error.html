@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#07301F">
+    <title>오류 안내 — 그린워싱 위험 신호 검증</title>
+    <link rel="stylesheet" th:href="@{/css/ink/tokens.css}">
+    <link rel="stylesheet" th:href="@{/css/ink/components.css}">
+</head>
+<body>
+
+<header class="hero hero--compact">
+    <div class="wrap">
+        <div class="hero__top">
+            <a class="backlink" th:href="@{/}">
+                <span aria-hidden="true">←</span> 홈으로
+            </a>
+            <span class="brand">
+                <span class="brand__mark" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                         stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M20 4c0 9.4-4.6 14-14 14C6 9.4 10.6 4 20 4Z"/>
+                        <path d="M4 20 14 10"/>
+                    </svg>
+                </span>
+                <span>그린워싱 검증</span>
+            </span>
+        </div>
+
+        <p class="hero__eyebrow">Error Report</p>
+        <h1 class="hero__title hero__title--sm">요청을 처리하지 못했습니다</h1>
+    </div>
+</header>
+
+<main class="wrap page page--result">
+    <section class="verdict is-bad" aria-label="오류 안내">
+        <div class="verdict__left">
+            <p class="eyebrow">처리 실패</p>
+            <div class="stamp">
+                <span class="stamp__ko">오류</span>
+                <span class="stamp__en">Failed</span>
+            </div>
+        </div>
+
+        <div class="verdict__right">
+            <p class="verdict__headline" th:text="${message}">처리 중 오류가 발생했습니다.</p>
+
+            <p class="muted" style="margin-top:14px; font-size:13px; line-height:1.7">
+                확인할 수 있는 항목 — 파일 형식(TXT · CSV · MD · PDF · HTML · DOCX · XLSX · 이미지), 최대 120MB, PDF 40쪽,
+                스캔 이미지의 OCR 처리 여부, Python 검증 엔진 실행 상태.
+            </p>
+
+            <div class="form-actions">
+                <a class="btn" th:href="@{/}">홈으로 돌아가기</a>
+            </div>
+        </div>
+    </section>
+</main>
+
+<footer class="wrap footer">
+    <span>2026 건축컴퓨터프로그래밍 2조 · Python 검증 엔진 + Java 웹앱</span>
+    <span class="sys">Ink &amp; Paper · Official DB Cross-check</span>
+</footer>
+
+</body>
+</html>

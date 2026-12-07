@@ -1,0 +1,418 @@
+{
+  "generated_at": "2026-11-14T14:19:38",
+  "today": "2026-11-06",
+  "dataset": {
+    "path": "eval/golden_set.jsonl",
+    "as_of": "2026-11-06",
+    "cases": 123,
+    "claims": 131,
+    "groups": 20
+  },
+  "current": {
+    "label": "현재 엔진 (분류 체계 + 4단계 판정)",
+    "summary": {
+      "cases": 123,
+      "expected_claims": 131,
+      "product_found_accuracy": 100.0,
+      "product_identity_accuracy": 100.0,
+      "claim_precision": 100.0,
+      "claim_recall": 100.0,
+      "claim_f1": 100.0,
+      "verdict_accuracy": 100.0,
+      "grade_accuracy": 100.0,
+      "false_positive_rate": 0.0,
+      "exact_case_accuracy": 100.0,
+      "low_trust_claims": 78,
+      "false_positive_claims": 0
+    },
+    "confusion": [
+      {
+        "expected": "확인",
+        "확인": 53,
+        "주의": 0,
+        "경고": 0,
+        "판정 불가": 0,
+        "미추출": 0
+      },
+      {
+        "expected": "주의",
+        "확인": 0,
+        "주의": 31,
+        "경고": 0,
+        "판정 불가": 0,
+        "미추출": 0
+      },
+      {
+        "expected": "경고",
+        "확인": 0,
+        "주의": 0,
+        "경고": 26,
+        "판정 불가": 0,
+        "미추출": 0
+      },
+      {
+        "expected": "판정 불가",
+        "확인": 0,
+        "주의": 0,
+        "경고": 0,
+        "판정 불가": 21,
+        "미추출": 0
+      }
+    ],
+    "by_group": [
+      {
+        "group": "환경표지 유효",
+        "cases": 12,
+        "product_identity_accuracy": 100.0,
+        "verdict_accuracy": 100.0,
+        "grade_accuracy": 100.0
+      },
+      {
+        "group": "포괄적 친환경 주장",
+        "cases": 4,
+        "product_identity_accuracy": 100.0,
+        "verdict_accuracy": 100.0,
+        "grade_accuracy": 100.0
+      },
+      {
+        "group": "환경표지 만료",
+        "cases": 8,
+        "product_identity_accuracy": 100.0,
+        "verdict_accuracy": 100.0,
+        "grade_accuracy": 100.0
+      },
+      {
+        "group": "저탄소제품 유효",
+        "cases": 12,
+        "product_identity_accuracy": 100.0,
+        "verdict_accuracy": 100.0,
+        "grade_accuracy": 100.0
+      },
+      {
+        "group": "환경성적표지와 저탄소 구분",
+        "cases": 10,
+        "product_identity_accuracy": 100.0,
+        "verdict_accuracy": 100.0,
+        "grade_accuracy": 100.0
+      },
+      {
+        "group": "GR 유효",
+        "cases": 6,
+        "product_identity_accuracy": 100.0,
+        "verdict_accuracy": 100.0,
+        "grade_accuracy": 100.0
+      },
+      {
+        "group": "GR 재활용 원료",
+        "cases": 4,
+        "product_identity_accuracy": 100.0,
+        "verdict_accuracy": 100.0,
+        "grade_accuracy": 100.0
+      },
+      {
+        "group": "동일 제품명 다업체",
+        "cases": 8,
+        "product_identity_accuracy": 100.0,
+        "verdict_accuracy": 100.0,
+        "grade_accuracy": 100.0
+      },
+      {
+        "group": "기능성 주장",
+        "cases": 10,
+        "product_identity_accuracy": 100.0,
+        "verdict_accuracy": 100.0,
+        "grade_accuracy": 100.0
+      },
+      {
+        "group": "HB마크 미인증 주장",
+        "cases": 6,
+        "product_identity_accuracy": 100.0,
+        "verdict_accuracy": 100.0,
+        "grade_accuracy": 100.0
+      },
+      {
+        "group": "HB마크 인증 확인",
+        "cases": 2,
+        "product_identity_accuracy": 100.0,
+        "verdict_accuracy": 100.0,
+        "grade_accuracy": 100.0
+      },
+      {
+        "group": "HB마크 인증번호 직접 확인",
+        "cases": 1,
+        "product_identity_accuracy": 100.0,
+        "verdict_accuracy": 100.0,
+        "grade_accuracy": 100.0
+      },
+      {
+        "group": "실내공기질 근거 부족",
+        "cases": 10,
+        "product_identity_accuracy": 100.0,
+        "verdict_accuracy": 100.0,
+        "grade_accuracy": 100.0
+      },
+      {
+        "group": "인증 없음",
+        "cases": 8,
+        "product_identity_accuracy": 100.0,
+        "verdict_accuracy": 100.0,
+        "grade_accuracy": 100.0
+      },
+      {
+        "group": "환경표지만 있고 저탄소 없음",
+        "cases": 6,
+        "product_identity_accuracy": 100.0,
+        "verdict_accuracy": 100.0,
+        "grade_accuracy": 100.0
+      },
+      {
+        "group": "저탄소만 있고 환경표지 없음",
+        "cases": 6,
+        "product_identity_accuracy": 100.0,
+        "verdict_accuracy": 100.0,
+        "grade_accuracy": 100.0
+      },
+      {
+        "group": "확인과 주의 혼합",
+        "cases": 3,
+        "product_identity_accuracy": 100.0,
+        "verdict_accuracy": 100.0,
+        "grade_accuracy": 100.0
+      },
+      {
+        "group": "확인과 판정 불가 혼합",
+        "cases": 3,
+        "product_identity_accuracy": 100.0,
+        "verdict_accuracy": 100.0,
+        "grade_accuracy": 100.0
+      },
+      {
+        "group": "영문 환경표지",
+        "cases": 2,
+        "product_identity_accuracy": 100.0,
+        "verdict_accuracy": 100.0,
+        "grade_accuracy": 100.0
+      },
+      {
+        "group": "영문 저탄소",
+        "cases": 2,
+        "product_identity_accuracy": 100.0,
+        "verdict_accuracy": 100.0,
+        "grade_accuracy": 100.0
+      }
+    ]
+  },
+  "baseline": {
+    "label": "v0.1 (수정 전, 3단계 판정)",
+    "summary": {
+      "cases": 123,
+      "expected_claims": 131,
+      "product_found_accuracy": 87.0,
+      "product_identity_accuracy": 39.8,
+      "claim_precision": 100.0,
+      "claim_recall": 87.8,
+      "claim_f1": 93.5,
+      "verdict_accuracy": 47.3,
+      "grade_accuracy": 52.8,
+      "false_positive_rate": 33.3,
+      "exact_case_accuracy": 22.8,
+      "low_trust_claims": 78,
+      "false_positive_claims": 26
+    },
+    "confusion": [
+      {
+        "expected": "확인",
+        "확인": 38,
+        "주의": 3,
+        "경고": 12,
+        "판정 불가": 0,
+        "미추출": 0
+      },
+      {
+        "expected": "주의",
+        "확인": 18,
+        "주의": 5,
+        "경고": 5,
+        "판정 불가": 0,
+        "미추출": 3
+      },
+      {
+        "expected": "경고",
+        "확인": 7,
+        "주의": 0,
+        "경고": 19,
+        "판정 불가": 0,
+        "미추출": 0
+      },
+      {
+        "expected": "판정 불가",
+        "확인": 1,
+        "주의": 1,
+        "경고": 6,
+        "판정 불가": 0,
+        "미추출": 13
+      }
+    ],
+    "by_group": [
+      {
+        "group": "환경표지 유효",
+        "cases": 12,
+        "product_identity_accuracy": 50.0,
+        "verdict_accuracy": 58.3,
+        "grade_accuracy": 58.3
+      },
+      {
+        "group": "포괄적 친환경 주장",
+        "cases": 4,
+        "product_identity_accuracy": 75.0,
+        "verdict_accuracy": 75.0,
+        "grade_accuracy": 75.0
+      },
+      {
+        "group": "환경표지 만료",
+        "cases": 8,
+        "product_identity_accuracy": 75.0,
+        "verdict_accuracy": 62.5,
+        "grade_accuracy": 62.5
+      },
+      {
+        "group": "저탄소제품 유효",
+        "cases": 12,
+        "product_identity_accuracy": 0.0,
+        "verdict_accuracy": 75.0,
+        "grade_accuracy": 75.0
+      },
+      {
+        "group": "환경성적표지와 저탄소 구분",
+        "cases": 10,
+        "product_identity_accuracy": 70.0,
+        "verdict_accuracy": 0.0,
+        "grade_accuracy": 0.0
+      },
+      {
+        "group": "GR 유효",
+        "cases": 6,
+        "product_identity_accuracy": 33.3,
+        "verdict_accuracy": 66.7,
+        "grade_accuracy": 66.7
+      },
+      {
+        "group": "GR 재활용 원료",
+        "cases": 4,
+        "product_identity_accuracy": 50.0,
+        "verdict_accuracy": 75.0,
+        "grade_accuracy": 75.0
+      },
+      {
+        "group": "동일 제품명 다업체",
+        "cases": 8,
+        "product_identity_accuracy": 25.0,
+        "verdict_accuracy": 0.0,
+        "grade_accuracy": 0.0
+      },
+      {
+        "group": "기능성 주장",
+        "cases": 10,
+        "product_identity_accuracy": 0.0,
+        "verdict_accuracy": 0.0,
+        "grade_accuracy": 100.0
+      },
+      {
+        "group": "HB마크 미인증 주장",
+        "cases": 6,
+        "product_identity_accuracy": 0.0,
+        "verdict_accuracy": 100.0,
+        "grade_accuracy": 100.0
+      },
+      {
+        "group": "HB마크 인증 확인",
+        "cases": 2,
+        "product_identity_accuracy": 100.0,
+        "verdict_accuracy": 100.0,
+        "grade_accuracy": 100.0
+      },
+      {
+        "group": "HB마크 인증번호 직접 확인",
+        "cases": 1,
+        "product_identity_accuracy": 0.0,
+        "verdict_accuracy": 0.0,
+        "grade_accuracy": 0.0
+      },
+      {
+        "group": "실내공기질 근거 부족",
+        "cases": 10,
+        "product_identity_accuracy": 60.0,
+        "verdict_accuracy": 0.0,
+        "grade_accuracy": 0.0
+      },
+      {
+        "group": "인증 없음",
+        "cases": 8,
+        "product_identity_accuracy": 12.5,
+        "verdict_accuracy": 12.5,
+        "grade_accuracy": 12.5
+      },
+      {
+        "group": "환경표지만 있고 저탄소 없음",
+        "cases": 6,
+        "product_identity_accuracy": 33.3,
+        "verdict_accuracy": 100.0,
+        "grade_accuracy": 100.0
+      },
+      {
+        "group": "저탄소만 있고 환경표지 없음",
+        "cases": 6,
+        "product_identity_accuracy": 66.7,
+        "verdict_accuracy": 100.0,
+        "grade_accuracy": 100.0
+      },
+      {
+        "group": "확인과 주의 혼합",
+        "cases": 3,
+        "product_identity_accuracy": 100.0,
+        "verdict_accuracy": 50.0,
+        "grade_accuracy": 0.0
+      },
+      {
+        "group": "확인과 판정 불가 혼합",
+        "cases": 3,
+        "product_identity_accuracy": 66.7,
+        "verdict_accuracy": 33.3,
+        "grade_accuracy": 0.0
+      },
+      {
+        "group": "영문 환경표지",
+        "cases": 2,
+        "product_identity_accuracy": 50.0,
+        "verdict_accuracy": 100.0,
+        "grade_accuracy": 100.0
+      },
+      {
+        "group": "영문 저탄소",
+        "cases": 2,
+        "product_identity_accuracy": 0.0,
+        "verdict_accuracy": 50.0,
+        "grade_accuracy": 50.0
+      }
+    ]
+  },
+  "delta": {
+    "product_found_accuracy": 13.0,
+    "product_identity_accuracy": 60.2,
+    "claim_precision": 0.0,
+    "claim_recall": 12.2,
+    "claim_f1": 6.5,
+    "verdict_accuracy": 52.7,
+    "grade_accuracy": 47.2,
+    "false_positive_rate": -33.3,
+    "exact_case_accuracy": 77.2
+  },
+  "notes": [
+    "골든셋 123건은 공식 DB의 유효/만료 인증, 인증유형, 인증사유를 기준으로 기대 판정을 명시해 구성했다.",
+    "제품 식별 정확도는 제품명과 업체명이 모두 일치해야 정답으로 본다.",
+    "판정 정확도는 기대 주장별 판정이 일치해야 정답으로 본다.",
+    "거짓 긍정률은 주의/경고/판정 불가로 분류된 기대 주장 중 실제로 확인이라고 답한 비율이다.",
+    "baseline은 versions/v0.1_2026-11-05_before_taxonomy/engine.py를 직접 로드해 같은 골든셋으로 평가했다.",
+    "평가 기준일은 eval/golden_meta.json의 as_of로 고정해, 날짜가 지나도 같은 조건으로 재현한다."
+  ]
+}

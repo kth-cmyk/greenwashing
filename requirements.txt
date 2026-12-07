@@ -1,0 +1,14 @@
+# 검증 엔진 + Flask API
+flask
+flask-cors
+pandas
+openpyxl
+lxml
+pdfplumber
+
+# PDF OCR (스캔 이미지 PDF) — Tesseract 본체는 별도 설치 필요
+#   Windows: winget install -e --id UB-Mannheim.TesseractOCR
+#   Linux(NAS): apt install tesseract-ocr tesseract-ocr-kor
+pymupdf
+pytesseract
+pillow

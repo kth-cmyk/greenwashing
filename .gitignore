@@ -1,0 +1,94 @@
+# ── Windows ──────────────────────────────────────────────
+Thumbs.db
+desktop.ini
+*~
+
+# ── Python ───────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.pyd
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+
+# ── 로컬 비밀값 ──────────────────────────────────────────
+config.local.json
+*.local.json
+.env
+.env.*
+!.env.example
+
+# ── DB / 백업 ────────────────────────────────────────────
+greenwashing.db
+greenwashing.db.*
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+
+# ── 수집 원본 / 로그 / 임시 ──────────────────────────────
+data/
+inbox/
+logs/
+portable_run_log.txt
+
+# ── 동봉 런타임 (용량 큼, 저장소 제외) ───────────────────
+python/
+jre21/
+tesseract/
+tessdata/
+versions/
+
+# ── Java 빌드 산출물 ─────────────────────────────────────
+java-web/.gradle/
+java-web/build/
+java-web/HELP.md
+*.class
+
+# ── 원본 자료 (용량 큼) ──────────────────────────────────
+*.pdf
+*.xlsx
+*.xls
+*.csv
+*.ppt
+*.pptx
+*.doc
+*.docx
+*.hwp
+*.bak_*
+merge_report.csv
+
+# ── 저장소에서 제외한 로컬 전용 파일 ─────────────────────
+# 배포·컨테이너
+deploy/
+docs/NAS_배포.md
+
+# 테스트·시연 샘플
+0_SUPRO FLEX.pdf
+테스트_스캔PDF.pdf
+샘플1_그린워싱검증/
+샘플2_탄소등급평가/
+
+# 배포·발표·패키징 도구
+실행_포터블.bat
+make_presentation.py
+make_presentation_fbm_hi.py
+make_scan_fixture.py
+make_share_zip.py
+snapshot_version.py
+verify_zip.py
+test_matrix.py
+공유_안내.txt
+학습범위_매핑표.md
+
+# ── 발표자료 작업 폴더 ───────────────────────────────────
+발표자료_fonts/
+발표1_*/
+발표2_*/
+
+# ── IDE / 편집기 ────────────────────────────────────────
+.cursor/
+.idea/
+.vscode/
+*.swp
