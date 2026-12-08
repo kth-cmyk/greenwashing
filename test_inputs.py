@@ -108,6 +108,18 @@ class OfficeTest(unittest.TestCase):
         doc.close()
         engine.check_pdf_limits(raw)  # 예외가 없어야 한다
 
+    def test_pdf_size_limit_blocks_over_50mb(self):
+        raw = b"%PDF-1.4\n" + b"0" * (engine.MAX_PDF_BYTES + 1)
+        with self.assertRaises(engine.PdfLimitError) as ctx:
+            engine.check_pdf_limits(raw)
+        self.assertEqual(ctx.exception.code, "pdf_too_large")
+        self.assertIn("50MB", ctx.exception.message)
+
+    def test_scan_size_limit_code(self):
+        error = engine.pdf_size_error(False, engine.MAX_SCAN_BYTES + 1)
+        self.assertEqual(error.code, "scan_pdf_too_large")
+        self.assertIn("30MB", error.message)
+
     def test_image_ocr(self):
         from PIL import Image, ImageDraw
 

@@ -237,6 +237,9 @@ public class VerifyController {
         if (msg.contains("Connection refused") || msg.contains("ConnectException")) {
             return "검증 엔진(Python API)에 연결할 수 없습니다. python api.py 를 먼저 실행해 주세요.";
         }
+        if (msg.contains("120초")) {
+            return msg;
+        }
         if (msg.contains("timed out") || msg.contains("Timeout")) {
             return "처리 시간이 초과되었습니다. 파일이 크면 시간이 걸릴 수 있습니다.";
         }
@@ -255,7 +258,9 @@ public class VerifyController {
         }
         String code = ((PythonApiService.ApiException) e).getCode();
         return "pdf_too_many_pages".equals(code)
-                || "scan_pdf_too_many_pages".equals(code);
+                || "scan_pdf_too_many_pages".equals(code)
+                || "pdf_too_large".equals(code)
+                || "scan_pdf_too_large".equals(code);
     }
 
     /** index 화면으로 돌아갈 때 공통 모델(통계·엔진 상태·활성 탭)을 채운다. */

@@ -35,6 +35,8 @@ MATCH_THRESHOLD = 0.55   # 이 미만은 제품 일치로 인정하지 않고 '�
 MAX_PDF_PAGES = 60
 MAX_OCR_PAGES = 6
 OCR_DPI = 200
+MAX_PDF_BYTES = 50 * 1024 * 1024
+MAX_SCAN_BYTES = 30 * 1024 * 1024
 
 
 class PdfLimitError(Exception):
@@ -59,13 +61,31 @@ def pdf_limit_error(is_text, total_pages):
             MAX_OCR_PAGES, total_pages))
 
 
-def check_pdf_limits(data):
-    """처리 전에 쪽수와 텍스트/스캔 유형을 빠르게 확인한다.
+def pdf_size_error(is_text, size_bytes):
+    """PDF 용량 제한 초과 오류. is_text=False일 때만 스캔 전용 안내를 쓴다."""
+    mb = size_bytes / 1048576.0
+    if is_text is False:
+        return PdfLimitError(
+            "scan_pdf_too_large",
+            "스캔 PDF는 OCR 기준 최대 {}MB까지 업로드할 수 있습니다. 이 파일은 {:.1f}MB입니다.".format(
+                MAX_SCAN_BYTES // 1048576, mb))
+    return PdfLimitError(
+        "pdf_too_large",
+        "PDF는 최대 {}MB까지 업로드할 수 있습니다. 이 파일은 {:.1f}MB입니다.".format(
+            MAX_PDF_BYTES // 1048576, mb))
 
-    - 텍스트 PDF: MAX_PDF_PAGES 초과 시 차단
-    - 스캔 PDF: MAX_OCR_PAGES 초과 시 차단
+
+def check_pdf_limits(data):
+    """처리 전에 쪽수·용량과 텍스트/스캔 유형을 빠르게 확인한다.
+
+    - 텍스트 PDF: MAX_PDF_PAGES / MAX_PDF_BYTES 초과 시 차단
+    - 스캔 PDF: MAX_OCR_PAGES / MAX_SCAN_BYTES 초과 시 차단
     손상된 PDF는 여기서 막지 않고 기존 extract_pdf의 오류 안내로 넘긴다.
     """
+    size = len(data)
+    if size > MAX_PDF_BYTES:
+        raise pdf_size_error(None, size)
+
     try:
         import pymupdf
     except ImportError:
@@ -77,8 +97,8 @@ def check_pdf_limits(data):
         return
     try:
         total = len(doc)
-        if total <= MAX_OCR_PAGES:
-            return  # 어떤 유형이든 OCR 한도 이내
+        if total <= MAX_OCR_PAGES and size <= MAX_SCAN_BYTES:
+            return  # 스캔 기준으로도 쪽수·용량이 모두 여유 있다
 
         # 앞/중간/뒤 페이지를 고르게 샘플링해 텍스트 레이어 유무를 판단한다.
         # 한 장짜리 표지에 텍스트가 있어도 스캔 PDF로 판정하도록 과반수 기준을 쓴다.
@@ -94,10 +114,14 @@ def check_pdf_limits(data):
                 pass
         is_text = samples > 0 and text_pages * 2 > samples
 
-        if is_text and total > MAX_PDF_PAGES:
-            raise pdf_limit_error(True, total)
-        if not is_text and total > MAX_OCR_PAGES:
-            raise pdf_limit_error(False, total)
+        if is_text:
+            if total > MAX_PDF_PAGES:
+                raise pdf_limit_error(True, total)
+        else:
+            if size > MAX_SCAN_BYTES:
+                raise pdf_size_error(False, size)
+            if total > MAX_OCR_PAGES:
+                raise pdf_limit_error(False, total)
     finally:
         doc.close()
 

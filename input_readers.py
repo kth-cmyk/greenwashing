@@ -389,12 +389,20 @@ def extract_pdf_bytes(raw, allow_ocr=True):
     ocr_pages = int(info.get("ocr_pages") or 0)
 
     # 사전 확인과 실제 추출 결과가 다를 때도 잘라서 처리하지 않고 차단한다.
-    if info.get("method") == "text" and total_pages > engine.MAX_PDF_PAGES:
-        error = engine.pdf_limit_error(True, total_pages)
-        raise InputError(error.code, error.message)
-    if info.get("method") == "ocr" and total_pages > engine.MAX_OCR_PAGES:
-        error = engine.pdf_limit_error(False, total_pages)
-        raise InputError(error.code, error.message)
+    if info.get("method") == "text":
+        if len(raw) > engine.MAX_PDF_BYTES:
+            error = engine.pdf_size_error(True, len(raw))
+            raise InputError(error.code, error.message)
+        if total_pages > engine.MAX_PDF_PAGES:
+            error = engine.pdf_limit_error(True, total_pages)
+            raise InputError(error.code, error.message)
+    if info.get("method") == "ocr":
+        if len(raw) > engine.MAX_SCAN_BYTES:
+            error = engine.pdf_size_error(False, len(raw))
+            raise InputError(error.code, error.message)
+        if total_pages > engine.MAX_OCR_PAGES:
+            error = engine.pdf_limit_error(False, total_pages)
+            raise InputError(error.code, error.message)
 
     warnings = []
     if total_pages > text_pages:

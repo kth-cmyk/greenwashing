@@ -89,7 +89,7 @@
                         </svg>
                     </span>
                     <span class="dropzone__title">파일을 끌어다 놓으세요</span>
-                    <span class="dropzone__meta">클릭해서 선택 · 최대 120MB · 텍스트 PDF 60쪽 · 스캔 OCR 6쪽</span>
+                    <span class="dropzone__meta">클릭해서 선택 · 최대 120MB · 텍스트 PDF 60쪽/50MB · 스캔 OCR 6쪽/30MB</span>
                     <span class="dropzone__file" id="fileName" hidden></span>
                 </label>
                 <p class="banner banner--notice" id="fileWarning" role="alert" hidden></p>
@@ -97,7 +97,7 @@
                 <label class="check">
                     <input class="sr-only" type="checkbox" name="ocr" checked>
                     <span class="check__box" aria-hidden="true"></span>
-                    <span>스캔 이미지 PDF는 OCR로 텍스트 추출 <span class="muted">(최대 6쪽 · 초과 시 업로드 차단)</span></span>
+                    <span>스캔 이미지 PDF는 OCR로 텍스트 추출 <span class="muted">(최대 6쪽·30MB · 초과 시 업로드 차단)</span></span>
                 </label>
 
                 <div class="form-actions">
@@ -939,6 +939,16 @@
     </div>
 </div>
 
+<div class="process-overlay" id="clientWarningOverlay" hidden>
+    <div class="process-card process-card--blocked" role="alertdialog" aria-modal="true" aria-labelledby="clientWarningTitle">
+        <p class="eyebrow">UPLOAD BLOCKED</p>
+        <h3 id="clientWarningTitle">업로드할 수 없습니다</h3>
+        <p class="process-detail" id="clientWarningDetail"></p>
+        <button type="button" class="btn" id="clientWarningClose">확인</button>
+    </div>
+</div>
+
+<script th:src="@{/js/pdf.min.js}"></script>
 <script th:src="@{/js/ink.js}"></script>
 </body>
 </html>
