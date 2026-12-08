@@ -11,7 +11,6 @@ import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.LinkedHashMap;
@@ -87,19 +86,7 @@ public class PythonApiService {
         if (jobId != null && !jobId.isBlank()) {
             builder.header("X-Job-Id", jobId);
         }
-        HttpResponse<String> res;
-        try {
-            res = http.send(builder.timeout(Duration.ofSeconds(120)).build(),
-                    HttpResponse.BodyHandlers.ofString());
-        } catch (HttpTimeoutException e) {
-            try {
-                cancel(jobId);
-            } catch (Exception ignored) {
-                // 타임아웃 안내를 우선한다.
-            }
-            throw new IllegalStateException(
-                    "처리 시간이 120초를 넘어 중단했습니다. PDF 쪽수나 용량을 줄여 주세요.");
-        }
+        HttpResponse<String> res = http.send(builder.build(), HttpResponse.BodyHandlers.ofString());
         return readResponse(res, "검증");
     }
 
@@ -123,7 +110,6 @@ public class PythonApiService {
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(baseUrl + "/api/fetch-url"))
                 .header("Content-Type", "application/json")
-                .timeout(Duration.ofSeconds(120))
                 .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8))
                 .build();
         HttpResponse<String> res = http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
