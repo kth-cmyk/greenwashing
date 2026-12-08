@@ -32,6 +32,20 @@ public class PythonApiService {
         this.baseUrl = baseUrl;
     }
 
+    /** Python API가 code와 error를 함께 돌려줄 때 코드를 보존한다. */
+    public static class ApiException extends Exception {
+        private final String code;
+
+        public ApiException(String code, String message) {
+            super(message);
+            this.code = code == null ? "" : code;
+        }
+
+        public String getCode() {
+            return code;
+        }
+    }
+
     /**
      * 공통 응답 파서: HTTP 상태코드와 error 키를 모두 검사한다.
      * Python이 400/500을 돌려줬는데 여기서 무시하면, 결과 화면이
@@ -42,7 +56,8 @@ public class PythonApiService {
                 new TypeReference<Map<String, Object>>() {});
         Object err = m.get("error");
         if (err != null) {
-            throw new IllegalStateException(String.valueOf(err));
+            Object code = m.get("code");
+            throw new ApiException(code == null ? "" : String.valueOf(code), String.valueOf(err));
         }
         if (res.statusCode() / 100 != 2) {
             throw new IllegalStateException(action + " 요청 실패 (HTTP " + res.statusCode() + ")");

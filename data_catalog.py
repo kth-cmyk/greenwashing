@@ -210,9 +210,9 @@ def _categories(counts):
 
     input_items = [
         _item("text-pdf", "텍스트 PDF", ".pdf", "PDF", _stages(DONE, DONE, DONE, DONE),
-              "pdfplumber로 텍스트 레이어 추출, 최대 60쪽"),
+              "pdfplumber로 텍스트 레이어 추출, 최대 60쪽(초과 시 업로드 차단)"),
         _item("scan-pdf", "스캔 PDF (OCR)", ".pdf", "OCR", _stages(DONE, DONE, DONE, DONE),
-              "Tesseract kor+eng, 이미지 PDF는 최대 6쪽 OCR"),
+              "Tesseract kor+eng, 이미지 PDF는 최대 6쪽 OCR(초과 시 업로드 차단)"),
         _item("text-input", "텍스트·HTML·URL", "TXT·CSV·MD·HTML·URL", "직접 입력·URL 1개",
               _stages(DONE, DONE, DONE, DONE),
               "HTML은 본문·표만 추출, URL 링크 탐색 없음"),

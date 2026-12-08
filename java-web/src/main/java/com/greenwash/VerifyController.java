@@ -67,7 +67,7 @@ public class VerifyController {
             return indexWith("verify", model);
         }
         if (file.getSize() > MAX_UPLOAD_BYTES) {
-            model.addAttribute("warning",
+            model.addAttribute("uploadWarning",
                     "파일이 너무 큽니다. 현재 " + String.format("%.1f", file.getSize() / 1048576.0)
                     + "MB입니다. 최대 120MB까지 업로드할 수 있습니다.");
             return indexWith("verify", model);
@@ -82,6 +82,8 @@ public class VerifyController {
         } catch (Exception e) {
             if (isCancelled(e)) {
                 model.addAttribute("warning", "처리 취소되었습니다. 파일을 다시 선택해 주세요.");
+            } else if (isUploadBlocked(e)) {
+                model.addAttribute("uploadWarning", e.getMessage());
             } else {
                 model.addAttribute("error", friendly(e));
             }
@@ -132,7 +134,11 @@ public class VerifyController {
         try {
             model.addAttribute("fetched", api.fetchUrl(url));
         } catch (Exception e) {
-            model.addAttribute("error", friendly(e));
+            if (isUploadBlocked(e)) {
+                model.addAttribute("uploadWarning", e.getMessage());
+            } else {
+                model.addAttribute("error", friendly(e));
+            }
         }
         return indexWith("verify", model);
     }
@@ -240,6 +246,16 @@ public class VerifyController {
     private boolean isCancelled(Exception e) {
         String msg = e.getMessage() == null ? "" : e.getMessage();
         return msg.contains("취소") || msg.contains("cancelled");
+    }
+
+    /** PDF 쪽수 한도 초과는 일반 오류가 아니라 업로드 차단 경고로 보여 준다. */
+    private boolean isUploadBlocked(Exception e) {
+        if (!(e instanceof PythonApiService.ApiException)) {
+            return false;
+        }
+        String code = ((PythonApiService.ApiException) e).getCode();
+        return "pdf_too_many_pages".equals(code)
+                || "scan_pdf_too_many_pages".equals(code);
     }
 
     /** index 화면으로 돌아갈 때 공통 모델(통계·엔진 상태·활성 탭)을 채운다. */

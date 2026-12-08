@@ -1753,6 +1753,12 @@ a { color: inherit; }
   background: #f7f5ef;
   box-shadow: 0 24px 70px rgba(0, 0, 0, 0.28);
 }
+.process-card--blocked {
+  border-top: 4px solid var(--seal-700);
+}
+.process-card--blocked .eyebrow {
+  color: var(--seal-700);
+}
 .process-card h3 {
   margin: 6px 0 10px;
   font-size: 24px;

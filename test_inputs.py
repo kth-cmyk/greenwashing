@@ -11,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import engine
 import input_readers
 import web_fetch
 
@@ -59,8 +60,7 @@ class OfficeTest(unittest.TestCase):
         self.assertIn("재활용 원료 30%", info["text"])
         self.assertIn("VOCs | 불검출", info["text"])
 
-    @unittest.skipUnless(input_readers._find_tesseract(), "Tesseract missing")
-    def test_pdf_page_warning(self):
+    def test_pdf_page_limit_blocks_text_over_60(self):
         import pymupdf
 
         doc = pymupdf.open()
@@ -69,10 +69,44 @@ class OfficeTest(unittest.TestCase):
             page.insert_text((72, 72), "VOC low emission page {}".format(index + 1))
         raw = doc.tobytes()
         doc.close()
-        info = input_readers.extract_pdf_bytes(raw)
-        self.assertEqual(info["pages"], 61)
-        self.assertTrue(info["page_truncated"])
-        self.assertTrue(any("60" in w for w in info["warnings"]))
+        with self.assertRaises(input_readers.InputError) as ctx:
+            input_readers.extract_pdf_bytes(raw)
+        self.assertEqual(ctx.exception.code, "pdf_too_many_pages")
+        self.assertIn("60", ctx.exception.message)
+
+    def test_pdf_page_limit_allows_60_text_pages(self):
+        import pymupdf
+
+        doc = pymupdf.open()
+        for index in range(60):
+            page = doc.new_page()
+            page.insert_text((72, 72), "VOC low emission page {}".format(index + 1))
+        raw = doc.tobytes()
+        doc.close()
+        engine.check_pdf_limits(raw)  # 예외가 없어야 한다
+
+    def test_scan_page_limit_blocks_over_6(self):
+        import pymupdf
+
+        doc = pymupdf.open()
+        for _ in range(7):
+            doc.new_page()
+        raw = doc.tobytes()
+        doc.close()
+        with self.assertRaises(input_readers.InputError) as ctx:
+            input_readers.extract_pdf_bytes(raw)
+        self.assertEqual(ctx.exception.code, "scan_pdf_too_many_pages")
+        self.assertIn("6", ctx.exception.message)
+
+    def test_scan_page_limit_allows_6(self):
+        import pymupdf
+
+        doc = pymupdf.open()
+        for _ in range(6):
+            doc.new_page()
+        raw = doc.tobytes()
+        doc.close()
+        engine.check_pdf_limits(raw)  # 예외가 없어야 한다
 
     def test_image_ocr(self):
         from PIL import Image, ImageDraw

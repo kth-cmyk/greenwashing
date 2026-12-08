@@ -97,7 +97,7 @@
                 <label class="check">
                     <input class="sr-only" type="checkbox" name="ocr" checked>
                     <span class="check__box" aria-hidden="true"></span>
-                    <span>스캔 이미지 PDF는 OCR로 텍스트 추출 <span class="muted">(최대 6쪽 · 느림)</span></span>
+                    <span>스캔 이미지 PDF는 OCR로 텍스트 추출 <span class="muted">(최대 6쪽 · 초과 시 업로드 차단)</span></span>
                 </label>
 
                 <div class="form-actions">
@@ -927,6 +927,15 @@
         <p class="process-time" id="processTime">0초 경과</p>
         <button type="button" class="btn btn--ghost" id="cancelProcess">처리 취소</button>
         <p class="footnote">브라우저 탭을 닫아도 OCR은 자동으로 취소됩니다.</p>
+    </div>
+</div>
+
+<div class="process-overlay" id="uploadWarningOverlay" th:if="${uploadWarning != null}">
+    <div class="process-card process-card--blocked" role="alertdialog" aria-modal="true" aria-labelledby="uploadWarningTitle">
+        <p class="eyebrow">UPLOAD BLOCKED</p>
+        <h3 id="uploadWarningTitle">업로드할 수 없습니다</h3>
+        <p class="process-detail" th:text="${uploadWarning}">PDF 쪽수 제한을 확인해 주세요.</p>
+        <button type="button" class="btn" id="uploadWarningClose">확인</button>
     </div>
 </div>
 

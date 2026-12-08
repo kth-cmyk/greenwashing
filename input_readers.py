@@ -358,6 +358,16 @@ def extract_pdf_bytes(raw, allow_ocr=True):
     import engine
 
     try:
+        engine.check_pdf_limits(raw)
+    except engine.PdfLimitError as error:
+        raise InputError(error.code, error.message)
+    except job_control.Cancelled:
+        raise
+    except Exception:
+        # 쪽수 사전 확인 실패는 기존 PDF 해석 오류 안내로 넘긴다.
+        pass
+
+    try:
         info = engine.extract_pdf(raw, allow_ocr=allow_ocr)
     except job_control.Cancelled:
         raise
@@ -377,6 +387,15 @@ def extract_pdf_bytes(raw, allow_ocr=True):
         text_pages = min(total_pages, engine.MAX_PDF_PAGES)
     text_pages = int(text_pages or 0)
     ocr_pages = int(info.get("ocr_pages") or 0)
+
+    # 사전 확인과 실제 추출 결과가 다를 때도 잘라서 처리하지 않고 차단한다.
+    if info.get("method") == "text" and total_pages > engine.MAX_PDF_PAGES:
+        error = engine.pdf_limit_error(True, total_pages)
+        raise InputError(error.code, error.message)
+    if info.get("method") == "ocr" and total_pages > engine.MAX_OCR_PAGES:
+        error = engine.pdf_limit_error(False, total_pages)
+        raise InputError(error.code, error.message)
+
     warnings = []
     if total_pages > text_pages:
         warnings.append(

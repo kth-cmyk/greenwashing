@@ -36,6 +36,72 @@ MAX_PDF_PAGES = 60
 MAX_OCR_PAGES = 6
 OCR_DPI = 200
 
+
+class PdfLimitError(Exception):
+    """업로드 PDF가 처리 한도를 넘었을 때 input_readers가 InputError로 변환한다."""
+
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def pdf_limit_error(is_text, total_pages):
+    """쪽수 제한 초과 오류를 만든다. 텍스트/스캔에 따라 안내가 다르다."""
+    if is_text:
+        return PdfLimitError(
+            "pdf_too_many_pages",
+            "텍스트 PDF는 최대 {}쪽까지 업로드할 수 있습니다. 이 파일은 {}쪽입니다.".format(
+                MAX_PDF_PAGES, total_pages))
+    return PdfLimitError(
+        "scan_pdf_too_many_pages",
+        "스캔 PDF는 OCR 기준 최대 {}쪽까지 업로드할 수 있습니다. 이 파일은 {}쪽입니다.".format(
+            MAX_OCR_PAGES, total_pages))
+
+
+def check_pdf_limits(data):
+    """처리 전에 쪽수와 텍스트/스캔 유형을 빠르게 확인한다.
+
+    - 텍스트 PDF: MAX_PDF_PAGES 초과 시 차단
+    - 스캔 PDF: MAX_OCR_PAGES 초과 시 차단
+    손상된 PDF는 여기서 막지 않고 기존 extract_pdf의 오류 안내로 넘긴다.
+    """
+    try:
+        import pymupdf
+    except ImportError:
+        return
+
+    try:
+        doc = pymupdf.open(stream=data, filetype="pdf")
+    except Exception:
+        return
+    try:
+        total = len(doc)
+        if total <= MAX_OCR_PAGES:
+            return  # 어떤 유형이든 OCR 한도 이내
+
+        # 앞/중간/뒤 페이지를 고르게 샘플링해 텍스트 레이어 유무를 판단한다.
+        # 한 장짜리 표지에 텍스트가 있어도 스캔 PDF로 판정하도록 과반수 기준을 쓴다.
+        indexes = sorted({0, total // 4, total // 2, (total * 3) // 4, total - 1})
+        samples = 0
+        text_pages = 0
+        for index in indexes:
+            try:
+                if len(doc[index].get_text("text") or "") >= 20:
+                    text_pages += 1
+                samples += 1
+            except Exception:
+                pass
+        is_text = samples > 0 and text_pages * 2 > samples
+
+        if is_text and total > MAX_PDF_PAGES:
+            raise pdf_limit_error(True, total)
+        if not is_text and total > MAX_OCR_PAGES:
+            raise pdf_limit_error(False, total)
+    finally:
+        doc.close()
+
+
 # 주장 사전: (정규식, 주장 이름, 필요한 공식 근거) — 한국어 + 영어 동시 지원
 CLAIM_RULES = [
     (r"무해|무독|해롭지않|인체에안전|NON-?TOXIC|HARMLESS|NON-?HAZARDOUS",

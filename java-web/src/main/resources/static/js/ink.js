@@ -31,6 +31,8 @@
   var overlayTime = document.getElementById('processTime');
   var overlayBar = document.getElementById('processBar');
   var cancelBtn = document.getElementById('cancelProcess');
+  var uploadWarningOverlay = document.getElementById('uploadWarningOverlay');
+  var uploadWarningClose = document.getElementById('uploadWarningClose');
 
   var state = {
     controller: null,
@@ -217,6 +219,14 @@
 
   if (cancelBtn) {
     cancelBtn.addEventListener('click', cancelProcessing);
+  }
+
+  if (uploadWarningOverlay && uploadWarningClose) {
+    uploadWarningClose.addEventListener('click', function () {
+      uploadWarningOverlay.hidden = true;
+      var fileInput = document.querySelector('#uploadForm input[type="file"]');
+      if (fileInput) { fileInput.value = ''; }
+    });
   }
 
   window.addEventListener('pagehide', function () {
