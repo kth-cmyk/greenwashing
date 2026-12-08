@@ -372,12 +372,15 @@ def extract_pdf_bytes(raw, allow_ocr=True):
         raise InputError("ocr_unavailable", "스캔 이미지 PDF입니다. OCR 엔진(Tesseract)이 필요합니다.")
     text, truncated = _truncate(_clean_text(text))
     total_pages = int(info.get("pages") or 0)
-    text_pages = min(total_pages, 40) if total_pages else 0
+    text_pages = info.get("text_pages")
+    if text_pages is None:
+        text_pages = min(total_pages, engine.MAX_PDF_PAGES)
+    text_pages = int(text_pages or 0)
     ocr_pages = int(info.get("ocr_pages") or 0)
     warnings = []
-    if total_pages > 40:
+    if total_pages > text_pages:
         warnings.append(
-            "PDF 전체 {}쪽 중 앞 40쪽만 사용했습니다.".format(total_pages))
+            "PDF 전체 {}쪽 중 앞 {}쪽만 사용했습니다.".format(total_pages, text_pages))
     if info.get("method") == "ocr":
         warnings.append("스캔 PDF를 OCR로 읽었습니다. 인식 오류가 있을 수 있습니다.")
         if total_pages > ocr_pages:
@@ -389,7 +392,7 @@ def extract_pdf_bytes(raw, allow_ocr=True):
     return {
         "text": text, "title": "", "method": info.get("method", "text"),
         "pages": total_pages, "text_pages": text_pages, "ocr_pages": ocr_pages,
-        "page_truncated": bool(total_pages > 40 or (
+        "page_truncated": bool(total_pages > text_pages or (
             info.get("method") == "ocr" and total_pages > ocr_pages)),
         "chars": len(text), "truncated": truncated, "warnings": warnings,
     }

@@ -30,6 +30,12 @@ import taxonomy
 DB_PATH = "greenwashing.db"
 MATCH_THRESHOLD = 0.55   # 이 미만은 제품 일치로 인정하지 않고 '부분 일치 후보'로만 안내
 
+# PDF 처리 한도 — NAS J1900/8GB 실측(2026-12-08, 2분 예산) 기준.
+# 텍스트 40쪽 77.9초 → 60쪽 약 100초, 스캔 OCR 200dpi 6쪽 97.1초 / 7쪽 126.6초.
+MAX_PDF_PAGES = 60
+MAX_OCR_PAGES = 6
+OCR_DPI = 200
+
 # 주장 사전: (정규식, 주장 이름, 필요한 공식 근거) — 한국어 + 영어 동시 지원
 CLAIM_RULES = [
     (r"무해|무독|해롭지않|인체에안전|NON-?TOXIC|HARMLESS|NON-?HAZARDOUS",
@@ -129,8 +135,9 @@ def detect_language(text):
     return "mixed"
 
 
-def extract_pdf(data, max_pages=40, ocr_max_pages=10, dpi=200, allow_ocr=True):
-    """PDF 바이트 → {text, method, pages, ocr_pages}.
+def extract_pdf(data, max_pages=MAX_PDF_PAGES, ocr_max_pages=MAX_OCR_PAGES,
+                dpi=OCR_DPI, allow_ocr=True):
+    """PDF 바이트 → {text, method, pages, text_pages, ocr_pages}.
 
     1) pdfplumber로 텍스트 레이어 추출 (최대 max_pages)
     2) 추출 결과가 사실상 없으면 스캔 이미지 PDF로 판정 → OCR 시도
@@ -148,17 +155,21 @@ def extract_pdf(data, max_pages=40, ocr_max_pages=10, dpi=200, allow_ocr=True):
                 break
             pages.append(page.extract_text() or "")
     text = "\n".join(pages)
+    text_pages = min(total, max_pages)
 
     text_per_page = len(text) / max(len(pages), 1)
     if text_per_page >= 20 or not allow_ocr:
-        return {"text": text, "method": "text", "pages": total, "ocr_pages": 0}
+        return {"text": text, "method": "text", "pages": total,
+                "text_pages": text_pages, "ocr_pages": 0}
 
     # 스캔 이미지 PDF → OCR 시도 (엔진 미설치 시 method="none")
     job_control.raise_if_cancelled()
-    ocr_text = _ocr_pdf_bytes(data, min(total, max_pages), ocr_max_pages, dpi)
+    ocr_text = _ocr_pdf_bytes(data, text_pages, ocr_max_pages, dpi)
     if ocr_text is None or not ocr_text.strip():
-        return {"text": text, "method": "none", "pages": total, "ocr_pages": 0}
+        return {"text": text, "method": "none", "pages": total,
+                "text_pages": text_pages, "ocr_pages": 0}
     return {"text": repair_doubled(ocr_text), "method": "ocr", "pages": total,
+            "text_pages": text_pages,
             "ocr_pages": min(total, max_pages, ocr_max_pages)}
 
 
@@ -192,7 +203,7 @@ def _ocr_pdf_bytes(data, sample_pages, ocr_max_pages, dpi):
     return "\n".join(parts)
 
 
-def extract_pdf_text(data, max_pages=40):
+def extract_pdf_text(data, max_pages=MAX_PDF_PAGES):
     """하위 호환 래퍼 — 문자열만 필요할 때."""
     return extract_pdf(data, max_pages=max_pages)["text"]
 

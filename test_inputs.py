@@ -64,15 +64,15 @@ class OfficeTest(unittest.TestCase):
         import pymupdf
 
         doc = pymupdf.open()
-        for index in range(41):
+        for index in range(61):
             page = doc.new_page()
             page.insert_text((72, 72), "VOC low emission page {}".format(index + 1))
         raw = doc.tobytes()
         doc.close()
         info = input_readers.extract_pdf_bytes(raw)
-        self.assertEqual(info["pages"], 41)
+        self.assertEqual(info["pages"], 61)
         self.assertTrue(info["page_truncated"])
-        self.assertTrue(any("40" in w for w in info["warnings"]))
+        self.assertTrue(any("60" in w for w in info["warnings"]))
 
     def test_image_ocr(self):
         from PIL import Image, ImageDraw
