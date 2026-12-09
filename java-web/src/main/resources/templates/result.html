@@ -33,6 +33,7 @@
             gap: 8px;
             margin: 0 0 20px;
         }
+        .page--report .verdict { margin-top: 8px; }
         .review-panel .card { margin-top: 0; }
         .review-claim {
             margin-top: 14px;
@@ -108,7 +109,8 @@
     </div>
 </header>
 
-<main class="wrap page page--result">
+<main class="wrap page page--result"
+      th:classappend="${reportMode == 'auto' or reportMode == 'final'} ? ' page--report' : ''">
     <div class="report-mode" th:if="${reportMode == 'auto' or reportMode == 'final'}"
          th:classappend="${reportMode == 'final'} ? 'is-final' : ''">
         <span class="badge"
