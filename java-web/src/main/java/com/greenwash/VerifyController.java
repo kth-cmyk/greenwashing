@@ -12,7 +12,9 @@ import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * 웹 화면 컨트롤러: 탭(검증·DB현황·검색) / 검증 실행 / 결과.
@@ -73,21 +75,105 @@ public class VerifyController {
             return indexWith("verify", model);
         }
         try {
-            Map<String, Object> result = api.verify(file.getBytes(), file.getOriginalFilename(),
-                    ocr != null && !ocr.isBlank() && !"0".equals(ocr) && !"false".equalsIgnoreCase(ocr),
-                    jobId);
-            model.addAttribute("result", result);
+            String safeJobId = (jobId != null && jobId.matches("[A-Za-z0-9_-]{1,80}"))
+                    ? jobId : UUID.randomUUID().toString();
+            boolean useOcr = ocr != null && !ocr.isBlank()
+                    && !"0".equals(ocr) && !"false".equalsIgnoreCase(ocr);
+            Map<String, Object> submitted = api.submitJob(
+                    file.getBytes(), file.getOriginalFilename(), useOcr, safeJobId);
+            model.addAttribute("jobId", safeJobId);
             model.addAttribute("filename", file.getOriginalFilename());
-            return "result";
-        } catch (Exception e) {
-            if (isCancelled(e)) {
-                model.addAttribute("warning", "처리 취소되었습니다. 파일을 다시 선택해 주세요.");
-            } else if (isUploadBlocked(e)) {
+            model.addAttribute("position", submitted.get("position"));
+            model.addAttribute("queueSize", submitted.get("queue_size"));
+            return "wait";
+        } catch (PythonApiService.ApiException e) {
+            if ("queue_full".equals(e.getCode())) {
+                model.addAttribute("queueTitle", "대기실이 가득 찼습니다");
+                model.addAttribute("queueMessage", e.getMessage());
+                return "queue";
+            }
+            if (isUploadBlocked(e)) {
                 model.addAttribute("uploadWarning", e.getMessage());
             } else {
                 model.addAttribute("error", friendly(e));
             }
             return indexWith("verify", model);
+        } catch (Exception e) {
+            if (isCancelled(e)) {
+                model.addAttribute("warning", "처리 취소되었습니다. 파일을 다시 선택해 주세요.");
+            } else {
+                model.addAttribute("error", friendly(e));
+            }
+            return indexWith("verify", model);
+        }
+    }
+
+    /** 대기 페이지: 새로고침해도 같은 작업을 볼 수 있다. */
+    @GetMapping("/verify/wait")
+    public String waitPage(@RequestParam(value = "jobId", required = false) String jobId,
+                           Model model) {
+        if (jobId == null || !jobId.matches("[A-Za-z0-9_-]{1,80}")) {
+            return "redirect:/";
+        }
+        model.addAttribute("jobId", jobId);
+        return "wait";
+    }
+
+    /** 대기 페이지가 5초마다 호출하는 상태 조회. */
+    @GetMapping("/verify/status")
+    @ResponseBody
+    public ResponseEntity<Map<String, Object>> jobStatus(@RequestParam("jobId") String jobId) {
+        try {
+            return ResponseEntity.ok(api.jobStatus(jobId));
+        } catch (Exception e) {
+            Map<String, Object> safe = new LinkedHashMap<>();
+            safe.put("status", "error");
+            safe.put("message", friendly(e));
+            return ResponseEntity.ok(safe);
+        }
+    }
+
+    /** 완료된 작업 결과를 결과 화면으로 렌더링한다. */
+    @GetMapping("/verify/result")
+    public String jobResult(@RequestParam("jobId") String jobId, Model model) {
+        try {
+            Map<String, Object> job = api.jobResult(jobId);
+            Object status = job.get("status");
+            if ("waiting".equals(status) || "running".equals(status)) {
+                return "redirect:/verify/wait?jobId=" + jobId;
+            }
+            if ("cancelled".equals(status)) {
+                model.addAttribute("queueTitle", "처리가 취소되었습니다");
+                model.addAttribute("queueMessage", "파일을 다시 선택해 검증을 시작해 주세요.");
+                return "queue";
+            }
+            if ("failed".equals(status)) {
+                model.addAttribute("queueTitle", "검증을 완료하지 못했습니다");
+                model.addAttribute("queueMessage",
+                        job.get("message") == null ? "파일을 다시 확인해 주세요." : job.get("message"));
+                return "queue";
+            }
+            if (!"done".equals(status) || !(job.get("result") instanceof Map)) {
+                model.addAttribute("queueTitle", "결과를 불러올 수 없습니다");
+                model.addAttribute("queueMessage",
+                        job.get("message") == null ? "처리가 완료되지 않았습니다." : job.get("message"));
+                return "queue";
+            }
+            model.addAttribute("result", job.get("result"));
+            model.addAttribute("filename", job.get("filename"));
+            return "result";
+        } catch (PythonApiService.ApiException e) {
+            if ("job_not_ready".equals(e.getCode())) {
+                return "redirect:/verify/wait?jobId=" + jobId;
+            }
+            model.addAttribute("queueTitle", "보고서가 만료되었습니다");
+            model.addAttribute("queueMessage",
+                    "분석 자료는 12시간 후 자동 삭제됩니다. 다시 검증해 주세요.");
+            return "queue";
+        } catch (Exception e) {
+            model.addAttribute("queueTitle", "결과를 불러올 수 없습니다");
+            model.addAttribute("queueMessage", friendly(e));
+            return "queue";
         }
     }
 

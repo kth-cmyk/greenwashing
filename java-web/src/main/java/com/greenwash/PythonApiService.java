@@ -90,6 +90,46 @@ public class PythonApiService {
         return readResponse(res, "검증");
     }
 
+    /** 검증 작업을 Python 대기열에 넣고 즉시 작업 정보를 받는다. */
+    public Map<String, Object> submitJob(byte[] data, String filename, boolean useOcr,
+                                         String jobId) throws Exception {
+        if (data == null || data.length == 0) {
+            throw new IllegalArgumentException("업로드된 파일이 비어 있습니다.");
+        }
+        String boundary = "--greenwash" + UUID.randomUUID();
+        byte[] body = buildMultipart(boundary, "file", filename, contentType(filename), data);
+
+        HttpRequest.Builder builder = HttpRequest.newBuilder()
+                .uri(URI.create(baseUrl + "/api/jobs?ocr=" + (useOcr ? "1" : "0")))
+                .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                .POST(HttpRequest.BodyPublishers.ofByteArray(body));
+        if (jobId != null && !jobId.isBlank()) {
+            builder.header("X-Job-Id", jobId);
+        }
+        HttpResponse<String> res = http.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+        return readResponse(res, "작업 등록");
+    }
+
+    /** 대기열 작업 상태를 조회한다. */
+    public Map<String, Object> jobStatus(String jobId) throws Exception {
+        String encoded = URLEncoder.encode(jobId == null ? "" : jobId, StandardCharsets.UTF_8);
+        HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(baseUrl + "/api/jobs/" + encoded))
+                .GET().build();
+        HttpResponse<String> res = http.send(request, HttpResponse.BodyHandlers.ofString());
+        return readResponse(res, "작업 상태");
+    }
+
+    /** 완료된 작업 결과를 가져온다. */
+    public Map<String, Object> jobResult(String jobId) throws Exception {
+        String encoded = URLEncoder.encode(jobId == null ? "" : jobId, StandardCharsets.UTF_8);
+        HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(baseUrl + "/api/jobs/" + encoded + "/result"))
+                .GET().build();
+        HttpResponse<String> res = http.send(request, HttpResponse.BodyHandlers.ofString());
+        return readResponse(res, "작업 결과");
+    }
+
     /** 진행 중인 검증/OCR 작업을 취소한다. */
     public void cancel(String jobId) throws Exception {
         if (jobId == null || jobId.isBlank()) {

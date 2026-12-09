@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#07301F">
+    <title>대기 안내 — 그린워싱 위험 신호 검증</title>
+    <link rel="stylesheet" th:href="@{/css/ink/tokens.css}">
+    <link rel="stylesheet" th:href="@{/css/ink/components.css}">
+</head>
+<body>
+
+<header class="hero hero--compact">
+    <div class="wrap">
+        <div class="hero__top">
+            <a class="brand" th:href="@{/}">
+                <span class="brand__mark" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                         stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M20 4c0 9.4-4.6 14-14 14C6 9.4 10.6 4 20 4Z"/>
+                        <path d="M4 20 14 10"/>
+                    </svg>
+                </span>
+                <span>그린워싱 검증</span>
+            </a>
+        </div>
+
+        <p class="hero__eyebrow">Queue Notice</p>
+        <h1 class="hero__title hero__title--sm" th:text="${queueTitle} ?: '대기 안내'">대기 안내</h1>
+    </div>
+</header>
+
+<main class="wrap page">
+    <section class="card">
+        <div class="card__head">
+            <div>
+                <p class="eyebrow">Please wait</p>
+                <h2 th:text="${queueTitle} ?: '잠시 후 다시 시도해 주세요'">잠시 후 다시 시도해 주세요</h2>
+            </div>
+        </div>
+
+        <p class="process-detail" th:text="${queueMessage} ?: '현재 대기 중인 작업이 많습니다.'">
+            현재 대기 중인 작업이 많습니다.
+        </p>
+
+        <p class="muted" style="font-size:13px; line-height:1.7">
+            처리 중인 작업 1건과 대기 작업 3건까지 동시에 접수됩니다.
+            잠시 후 다시 검증을 시작해 주세요.
+        </p>
+
+        <div class="form-actions" style="margin-top:22px">
+            <a class="btn" th:href="@{/}">검증 화면으로 돌아가기</a>
+        </div>
+
+        <p class="footnote">
+            원본 파일은 검증 후 즉시 삭제됩니다. 처리되지 않은 파일과 분석 자료는 최대 12시간 후 자동 삭제됩니다.
+        </p>
+    </section>
+</main>
+
+<footer class="wrap footer">
+    <span>그린워싱 검증 · 공식 DB 근거 대조</span>
+    <span class="sys">Ink &amp; Paper</span>
+</footer>
+
+</body>
+</html>

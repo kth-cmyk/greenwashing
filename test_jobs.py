@@ -3,12 +3,15 @@
 
 import os
 import sys
+import tempfile
 import threading
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import job_control
+import job_queue
 
 
 class JobControlTest(unittest.TestCase):
@@ -47,6 +50,74 @@ class JobControlTest(unittest.TestCase):
         thread.start()
         thread.join()
         self.assertEqual(seen, [None])
+
+
+class JobQueueTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.release = threading.Event()
+        self.started = threading.Event()
+        self.processed = []
+
+        def processor(job_id, input_path, filename, allow_ocr, content_type):
+            self.processed.append(job_id)
+            if job_id == "job-1":
+                self.started.set()
+                self.release.wait(5)
+            return {"ok": True, "result": {"filename": filename}}
+
+        self.queue = job_queue.JobQueue(
+            processor, self.tmp.name, max_waiting=3, job_ttl=12 * 3600)
+
+    def tearDown(self):
+        self.release.set()
+        self.queue.close()
+        self.tmp.cleanup()
+
+    def test_queue_full_positions_and_cancel(self):
+        queue = self.queue
+        queue.submit("job-1", b"one", "one.pdf")
+        self.assertTrue(self.started.wait(5))
+
+        queue.submit("job-2", b"two", "two.pdf")
+        queue.submit("job-3", b"three", "three.pdf")
+        queue.submit("job-4", b"four", "four.pdf")
+        with self.assertRaises(job_queue.QueueFull):
+            queue.submit("job-5", b"five", "five.pdf")
+
+        self.assertEqual(queue.status("job-2")["position"], 1)
+        self.assertEqual(queue.status("job-3")["position"], 2)
+        self.assertEqual(queue.status("job-4")["position"], 3)
+
+        self.assertTrue(queue.cancel("job-3"))
+        self.assertEqual(queue.status("job-3")["status"], "cancelled")
+        self.assertEqual(queue.status("job-4")["position"], 2)
+
+        self.release.set()
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            if (queue.status("job-4") or {}).get("status") == "done":
+                break
+            time.sleep(0.05)
+
+        self.assertEqual(queue.status("job-1")["status"], "done")
+        self.assertEqual(queue.status("job-2")["status"], "done")
+        self.assertEqual(queue.status("job-4")["status"], "done")
+        self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "job-1", "input.bin")))
+        self.assertTrue(os.path.exists(os.path.join(self.tmp.name, "job-1", "result.json")))
+
+    def test_cleanup_removes_expired_jobs(self):
+        queue = self.queue
+        queue.submit("old", b"old", "old.pdf")
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            if (queue.status("old") or {}).get("status") == "done":
+                break
+            time.sleep(0.05)
+        self.assertEqual(queue.status("old")["status"], "done")
+        self.assertEqual(queue.cleanup(now=time.time() + 12 * 3600 + 1), 1)
+        self.assertIsNone(queue.status("old"))
+        self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "old")))
 
 
 if __name__ == "__main__":

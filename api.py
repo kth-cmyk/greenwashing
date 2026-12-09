@@ -25,7 +25,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import html
 import io
+import re
 import sqlite3
+import uuid
 
 from flask import Flask, request, jsonify
 from flask_cors import CORS
@@ -35,6 +37,7 @@ import engine
 import ingest_config as ingest
 import input_readers
 import job_control
+import job_queue as job_store_module
 import product_categories
 import taxonomy
 import web_fetch
@@ -60,8 +63,8 @@ def cancelled_response():
 
 @app.route("/api/jobs/<job_id>/cancel", methods=["POST"])
 def cancel_job(job_id):
-    """브라우저의 취소 요청. OCR/PDF 처리 중간에 확인된다."""
-    job_control.cancel(job_id)
+    """브라우저의 취소 요청. 대기 중이면 큐에서도 제거한다."""
+    job_store.cancel(job_id)
     return jsonify({"cancelled": True, "job_id": job_id})
 
 
@@ -89,6 +92,96 @@ def read_upload():
         return text, {}
     data = request.get_json(silent=True) or {}
     return data.get("text", ""), {}
+
+
+def run_verification(raw, filename="", content_type="", allow_ocr=True):
+    """파일 바이트 1건을 추출·검증한다. 대기열 작업과 동기 API가 함께 쓴다."""
+    try:
+        info = input_readers.extract_any(
+            raw, filename=filename, content_type=content_type,
+            allow_ocr=allow_ocr)
+    except input_readers.InputError as error:
+        return {"ok": False, "code": error.code, "message": error.message}
+    text = info.get("text") or ""
+    if not text.strip():
+        return {"ok": False, "code": "no_text",
+                "message": "검증할 텍스트가 없습니다. file 또는 text를 보내세요."}
+    job_control.raise_if_cancelled()
+    result = engine.verify_text(text)
+    job_control.raise_if_cancelled()
+    extra = {key: value for key, value in info.items() if key != "text"}
+    if extra:
+        result["extract"] = extra
+    return {"ok": True, "result": result}
+
+
+def process_job(job_id, input_path, filename, allow_ocr, content_type):
+    """대기열 워커가 호출하는 실제 검증 함수."""
+    job_control.start(job_id)
+    try:
+        with open(input_path, "rb") as handle:
+            raw = handle.read()
+        return run_verification(raw, filename, content_type, allow_ocr)
+    finally:
+        job_control.finish(job_id)
+
+
+JOB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "jobs")
+job_store = job_store_module.JobQueue(process_job, JOB_DIR)
+JOB_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
+
+
+@app.route("/api/jobs", methods=["POST"])
+def create_job():
+    """검증 작업을 대기열에 넣고 즉시 작업 ID를 돌려준다."""
+    job_id = request_job_id() or str(uuid.uuid4())
+    if not JOB_ID_RE.match(job_id):
+        return jsonify({"code": "bad_job_id", "error": "잘못된 작업 ID입니다."}), 400
+    upload = request.files.get("file")
+    if upload is None:
+        return jsonify({"code": "no_file", "error": "파일이 없습니다."}), 400
+    raw = upload.read()
+    if not raw:
+        return jsonify({"code": "no_file", "error": "빈 파일입니다."}), 400
+    if len(raw) > 120 * 1024 * 1024:
+        return jsonify({"code": "pdf_too_large",
+                        "error": "파일이 너무 큽니다. 최대 120MB까지 업로드할 수 있습니다."}), 413
+    allow_ocr = request.args.get("ocr", "1") != "0"
+    try:
+        info = job_store.submit(
+            job_id, raw, upload.filename or "", allow_ocr,
+            upload.mimetype or "")
+    except job_store_module.QueueFull:
+        return jsonify({
+            "code": "queue_full",
+            "error": "대기실이 가득 찼습니다. 잠시 후 다시 시도해 주세요.",
+        }), 429
+    return jsonify(info), 202
+
+
+@app.route("/api/jobs/<job_id>", methods=["GET"])
+def job_status_api(job_id):
+    if not JOB_ID_RE.match(job_id):
+        return jsonify({"code": "bad_job_id", "error": "잘못된 작업 ID입니다."}), 400
+    info = job_store.status(job_id)
+    if info is None:
+        return jsonify({"code": "job_not_found",
+                        "error": "작업을 찾을 수 없습니다. 보관 시간이 지났을 수 있습니다."}), 404
+    return jsonify(info)
+
+
+@app.route("/api/jobs/<job_id>/result", methods=["GET"])
+def job_result_api(job_id):
+    if not JOB_ID_RE.match(job_id):
+        return jsonify({"code": "bad_job_id", "error": "잘못된 작업 ID입니다."}), 400
+    info = job_store.result(job_id)
+    if info is None:
+        return jsonify({"code": "job_not_found",
+                        "error": "결과를 찾을 수 없습니다. 보관 시간이 지났을 수 있습니다."}), 404
+    if info["status"] in ("waiting", "running"):
+        return jsonify({"code": "job_not_ready", "error": "아직 처리가 끝나지 않았습니다.",
+                        "status": info["status"]}), 409
+    return jsonify(info)
 
 
 @app.route("/api/fetch-url", methods=["POST"])
