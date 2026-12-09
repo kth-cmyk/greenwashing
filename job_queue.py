@@ -7,23 +7,33 @@
 - 결과 JSON과 작업 디렉터리는 12시간 뒤 자동 삭제한다.
 """
 
+import copy
 import json
 import os
 import shutil
 import threading
 import time
 from collections import deque
+from datetime import datetime, timedelta, timezone
 
 import job_control
+
+
+KST = timezone(timedelta(hours=9), "KST")
 
 
 MAX_WAITING = 3
 JOB_TTL = 12 * 3600
 CLEANUP_INTERVAL = 600
+ALLOWED_VERDICTS = ("확인", "주의", "경고", "판정 불가")
 
 
 class QueueFull(Exception):
     """대기열이 가득 찼다."""
+
+
+class ReviewNotReady(Exception):
+    """아직 검토할 수 없는 작업 상태다."""
 
 
 class JobQueue:
@@ -75,6 +85,9 @@ class JobQueue:
                 "finished_at": None,
                 "input_path": input_path,
                 "result": None,
+                "final_result": None,
+                "review_status": "pending",
+                "review": None,
                 "code": None,
                 "message": None,
             }
@@ -100,6 +113,9 @@ class JobQueue:
                 "status": job["status"],
                 "filename": job["filename"],
                 "result": job["result"],
+                "final_result": job["final_result"],
+                "review_status": job["review_status"],
+                "review": job["review"],
                 "code": job["code"],
                 "message": job["message"],
             }
@@ -124,6 +140,74 @@ class JobQueue:
                 self._cond.notify_all()
                 return True
             return job["status"] == "running"
+
+    def review(self, job_id, reviewer, comment="", decisions=None):
+        """사람 검토 결과를 저장하고 최종 결과를 만든다."""
+        reviewer = (reviewer or "").strip()
+        if not reviewer:
+            raise ValueError("검토자 이름이 필요합니다.")
+        decisions = decisions or {}
+        with self._cond:
+            job = self._jobs.get(job_id)
+            if job is None:
+                return None
+            if job["status"] != "done" or not isinstance(job["result"], dict):
+                raise ReviewNotReady("검증이 완료된 작업만 검토할 수 있습니다.")
+
+            final_result = copy.deepcopy(job["result"])
+            claims = final_result.get("claims") or []
+            applied = []
+            for key, verdict in decisions.items():
+                try:
+                    index = int(key)
+                except (TypeError, ValueError):
+                    continue
+                if not (0 <= index < len(claims)):
+                    continue
+                if verdict not in ALLOWED_VERDICTS:
+                    continue
+                old = claims[index].get("verdict")
+                claims[index]["original_verdict"] = old
+                claims[index]["verdict"] = verdict
+                claims[index]["reviewed"] = True
+                applied.append({"index": index, "from": old, "to": verdict})
+
+            confirm = sum(1 for c in claims if c.get("verdict") == "확인")
+            caution = sum(1 for c in claims if c.get("verdict") == "주의")
+            warning = sum(1 for c in claims if c.get("verdict") == "경고")
+            unknown = sum(1 for c in claims if c.get("verdict") == "판정 불가")
+            if warning > 0:
+                grade = "경고"
+            elif caution > 0:
+                grade = "주의"
+            elif unknown > 0:
+                grade = "판정 불가"
+            elif confirm > 0:
+                grade = "정상"
+            else:
+                grade = "판정 불가"
+            summary = final_result.setdefault("summary", {})
+            summary["확인"] = confirm
+            summary["주의"] = caution
+            summary["경고"] = warning
+            summary["판정 불가"] = unknown
+            summary["등급"] = grade
+
+            reviewed_at = time.time()
+            review = {
+                "status": "reviewed",
+                "reviewer": reviewer,
+                "comment": (comment or "").strip(),
+                "reviewed_at": reviewed_at,
+                "reviewed_at_text": datetime.fromtimestamp(reviewed_at, KST).strftime("%Y-%m-%d %H:%M"),
+                "decisions": applied,
+            }
+            job["review_status"] = "reviewed"
+            job["review"] = review
+            job["final_result"] = final_result
+            self._write_review(job)
+            self._cond.notify_all()
+            return {"review": review, "final_result": final_result}
 
     def cleanup(self, now=None):
         """12시간 지난 작업을 메모리와 디스크에서 제거한다."""
@@ -171,6 +255,7 @@ class JobQueue:
                 "created_at": job["created_at"],
                 "started_at": job["started_at"],
                 "finished_at": job["finished_at"],
+                "review_status": job["review_status"],
                 "code": job["code"],
                 "message": job["message"],
             }
@@ -266,6 +351,19 @@ class JobQueue:
                     "code": job["code"],
                     "message": job["message"],
                     "finished_at": job["finished_at"],
+                }, handle, ensure_ascii=False)
+        except OSError:
+            pass
+
+    def _write_review(self, job):
+        job_dir = os.path.join(self.base_dir, job["id"])
+        try:
+            os.makedirs(job_dir, exist_ok=True)
+            with open(os.path.join(job_dir, "review.json"), "w", encoding="utf-8") as handle:
+                json.dump({
+                    "job_id": job["id"],
+                    "review": job["review"],
+                    "final_result": job["final_result"],
                 }, handle, ensure_ascii=False)
         except OSError:
             pass

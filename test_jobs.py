@@ -64,6 +64,13 @@ class JobQueueTest(unittest.TestCase):
             if job_id == "job-1":
                 self.started.set()
                 self.release.wait(5)
+            if job_id == "review":
+                return {"ok": True, "result": {
+                    "filename": filename,
+                    "claims": [{"claim": "A", "verdict": "확인"},
+                               {"claim": "B", "verdict": "주의"}],
+                    "summary": {"확인": 1, "주의": 1, "경고": 0, "판정 불가": 0, "등급": "주의"},
+                }}
             return {"ok": True, "result": {"filename": filename}}
 
         self.queue = job_queue.JobQueue(
@@ -105,6 +112,25 @@ class JobQueueTest(unittest.TestCase):
         self.assertEqual(queue.status("job-4")["status"], "done")
         self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "job-1", "input.bin")))
         self.assertTrue(os.path.exists(os.path.join(self.tmp.name, "job-1", "result.json")))
+
+    def test_review_builds_final_result(self):
+        queue = self.queue
+        queue.submit("review", b"x", "review.pdf")
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            if (queue.status("review") or {}).get("status") == "done":
+                break
+            time.sleep(0.05)
+        self.assertEqual(queue.status("review")["status"], "done")
+        reviewed = queue.review("review", "검토자", "주의로 수정", {"1": "경고"})
+        self.assertEqual(reviewed["review"]["reviewer"], "검토자")
+        self.assertEqual(reviewed["final_result"]["claims"][1]["verdict"], "경고")
+        self.assertEqual(reviewed["final_result"]["summary"]["경고"], 1)
+        self.assertEqual(reviewed["final_result"]["summary"]["등급"], "경고")
+        info = queue.result("review")
+        self.assertEqual(info["review_status"], "reviewed")
+        self.assertEqual(info["result"]["claims"][1]["verdict"], "주의")
+        self.assertEqual(info["final_result"]["claims"][1]["verdict"], "경고")
 
     def test_cleanup_removes_expired_jobs(self):
         queue = self.queue

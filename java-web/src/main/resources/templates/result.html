@@ -4,9 +4,72 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="theme-color" content="#07301F">
-    <title>검증 결과 — 그린워싱 위험 신호 검증</title>
+    <title th:text="${reportMode == 'final'} ? '최종 검증 보고서 — 그린워싱 위험 신호 검증'
+                     : (${reportMode == 'auto'} ? '자동 분석 결과 — 그린워싱 위험 신호 검증'
+                     : '검증 결과 — 그린워싱 위험 신호 검증')">검증 결과 — 그린워싱 위험 신호 검증</title>
     <link rel="stylesheet" th:href="@{/css/ink/tokens.css}">
     <link rel="stylesheet" th:href="@{/css/ink/components.css}">
+    <style>
+        .report-mode {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px 12px;
+            align-items: center;
+            margin: 0 0 18px;
+            padding: 14px 18px;
+            border: 1px solid var(--rule);
+            border-radius: var(--radius);
+            background: var(--paper-tint);
+            font-size: 13px;
+            line-height: 1.6;
+        }
+        .report-mode.is-final {
+            border-color: var(--forest-100);
+            background: var(--forest-100);
+        }
+        .report-actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin: 0 0 20px;
+        }
+        .review-panel .card { margin-top: 0; }
+        .review-claim {
+            margin-top: 14px;
+            padding-top: 14px;
+            border-top: 1px solid var(--rule);
+        }
+        .review-claim p {
+            margin: 0 0 8px;
+            font-size: 14px;
+            line-height: 1.6;
+        }
+        .review-claim select {
+            margin-left: 8px;
+            padding: 6px 8px;
+            border: 1px solid var(--rule-strong);
+            border-radius: var(--radius-sm);
+            background: var(--paper-raised);
+            font: inherit;
+        }
+        .review-panel textarea {
+            width: 100%;
+            min-height: 76px;
+            padding: 10px 12px;
+            border: 1px solid var(--rule-strong);
+            border-radius: var(--radius-sm);
+            background: var(--paper-raised);
+            font: inherit;
+            resize: vertical;
+        }
+        @media print {
+            .hero, .footer, .report-actions, .review-panel, .banner, .backlink { display: none !important; }
+            body { background: #fff; }
+            .wrap { max-width: none; padding: 0; }
+            .card, .verdict, .report { break-inside: avoid; box-shadow: none; }
+            a { color: inherit; text-decoration: none; }
+        }
+    </style>
 </head>
 <body>
 
@@ -28,7 +91,8 @@
             </span>
         </div>
 
-        <p class="hero__eyebrow">Verification Report</p>
+        <p class="hero__eyebrow" th:text="${reportMode == 'final'} ? 'Final Verification Report'
+                 : (${reportMode == 'auto'} ? 'Automatic Analysis Report' : 'Verification Report')">Verification Report</p>
         <h1 class="hero__title hero__title--sm" th:text="${filename}">파일명</h1>
 
         <div class="meta-row">
@@ -45,6 +109,28 @@
 </header>
 
 <main class="wrap page page--result">
+    <div class="report-mode" th:if="${reportMode == 'auto' or reportMode == 'final'}"
+         th:classappend="${reportMode == 'final'} ? 'is-final' : ''">
+        <span class="badge"
+              th:classappend="${reportMode == 'final'} ? 'badge--ok' : 'badge--warn'"
+              th:text="${reportMode == 'final'} ? '최종 검증 보고서' : '자동 분석 결과'">자동 분석 결과</span>
+        <span th:if="${reportMode != 'final'}">사람 검토 전입니다. 아래 검토를 완료하면 최종 보고서가 생성됩니다.</span>
+        <span th:if="${reportMode == 'final' and review != null}">
+            <b th:text="${review.reviewer}">검토자</b> 검토 완료
+            <span th:if="${review.reviewed_at_text != null}" th:text="'· ' + ${review.reviewed_at_text}"></span>
+        </span>
+    </div>
+
+    <div class="report-actions">
+        <a class="btn btn--ghost" th:href="@{/}">검증으로 돌아가기</a>
+        <a class="btn" th:if="${reportMode != 'final' and reviewStatus == 'reviewed'}"
+           th:href="@{/verify/report(jobId=${jobId})}">최종 보고서 보기</a>
+        <a class="btn btn--ghost" th:if="${reportMode == 'final'}"
+           th:href="@{/verify/result(jobId=${jobId})}">자동 분석 결과 보기</a>
+        <button type="button" class="btn" th:if="${reportMode == 'final'}"
+                onclick="window.print()">인쇄 / PDF 저장</button>
+    </div>
+
     <div class="banner banner--notice" role="alert"
          th:if="${result['extract'] != null and result['extract']['warnings'] != null
                   and !#lists.isEmpty(result['extract']['warnings'])}">
@@ -228,6 +314,9 @@
                                           : (${c.verdict == '주의'} ? 'badge--warn'
                                           : (${c.verdict == '경고'} ? 'badge--bad' : 'badge--unknown'))"
                           th:text="${c.verdict}">확인</span>
+                    <span class="badge badge--warn"
+                          th:if="${c['reviewed'] == true and c['original_verdict'] != null and c['original_verdict'] != c.verdict}"
+                          th:text="'검토 수정 · 원래 ' + ${c['original_verdict']}">검토 수정</span>
                 </div>
 
                 <div class="claim__tags">
@@ -314,6 +403,79 @@
                 </div>
             </div>
         </div>
+    </section>
+
+    <!-- 사람 검토 결과 (최종 보고서) -->
+    <section class="report" th:if="${reportMode == 'final' and review != null}">
+        <div class="report__head">
+            <span class="report__no">05</span>
+            <h2>사람 검토</h2>
+            <span class="hint">검토 완료</span>
+        </div>
+        <div class="card">
+            <div class="info-grid">
+                <div class="info">
+                    <span class="k">검토자</span>
+                    <span class="v" th:text="${review.reviewer}">검토자</span>
+                </div>
+                <div class="info">
+                    <span class="k">검토 시각 (KST)</span>
+                    <span class="v" th:text="${review.reviewed_at_text}">2026-12-09 12:00</span>
+                </div>
+            </div>
+            <p class="muted" style="margin-top:12px"
+               th:if="${review.comment != null and review.comment != ''}"
+               th:text="'검토 의견: ' + ${review.comment}">검토 의견</p>
+        </div>
+    </section>
+
+    <!-- 사람 검토 입력 (자동 분석 결과) -->
+    <section class="report review-panel"
+             th:if="${reportMode == 'auto' and reviewStatus != 'reviewed'}">
+        <div class="report__head">
+            <span class="report__no">05</span>
+            <h2>사람 검토</h2>
+            <span class="hint">검토 완료 시 최종 보고서 생성</span>
+        </div>
+        <form method="post" th:action="@{/verify/review}" class="card">
+            <input type="hidden" name="jobId" th:value="${jobId}">
+
+            <label class="field">
+                <span class="field__label">검토자</span>
+                <input type="text" name="reviewer" maxlength="60" required
+                       placeholder="이름 또는 이니셜">
+            </label>
+
+            <label class="field" style="margin-top:14px">
+                <span class="field__label">검토 의견</span>
+                <textarea name="comment" maxlength="500" rows="3"
+                          placeholder="수정 사유, 확인한 근거, 추가로 필요한 자료 등"></textarea>
+            </label>
+
+            <div th:each="c, i : ${result.claims}" class="review-claim">
+                <p>
+                    <b th:text="|${#numbers.formatInteger(i.count, 2)}. |">01. </b>
+                    <span th:text="${c.claim}">광고 주장 문구</span>
+                </p>
+                <label>
+                    판정
+                    <select th:name="'verdict_' + ${i.index}">
+                        <option value="확인" th:selected="${c.verdict == '확인'}">확인</option>
+                        <option value="주의" th:selected="${c.verdict == '주의'}">주의</option>
+                        <option value="경고" th:selected="${c.verdict == '경고'}">경고</option>
+                        <option value="판정 불가" th:selected="${c.verdict == '판정 불가'}">판정 불가</option>
+                    </select>
+                </label>
+            </div>
+
+            <div class="form-actions" style="margin-top:20px">
+                <button type="submit" class="btn">검토 완료</button>
+                <span class="hint">완료 후 최종 보고서가 생성됩니다.</span>
+            </div>
+            <p class="footnote">
+                자동 분석 결과는 그대로 보관됩니다. 검토 결과는 최종 보고서에만 반영됩니다.
+            </p>
+        </form>
     </section>
 </main>
 

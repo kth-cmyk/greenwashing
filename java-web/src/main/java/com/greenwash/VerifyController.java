@@ -161,6 +161,11 @@ public class VerifyController {
             }
             model.addAttribute("result", job.get("result"));
             model.addAttribute("filename", job.get("filename"));
+            model.addAttribute("jobId", jobId);
+            model.addAttribute("reportMode", "auto");
+            model.addAttribute("review", job.get("review"));
+            model.addAttribute("reviewStatus",
+                    job.get("review_status") == null ? "pending" : job.get("review_status"));
             return "result";
         } catch (PythonApiService.ApiException e) {
             if ("job_not_ready".equals(e.getCode())) {
@@ -172,6 +177,64 @@ public class VerifyController {
             return "queue";
         } catch (Exception e) {
             model.addAttribute("queueTitle", "결과를 불러올 수 없습니다");
+            model.addAttribute("queueMessage", friendly(e));
+            return "queue";
+        }
+    }
+
+    /** 사람 검토가 끝난 최종 보고서. */
+    @GetMapping("/verify/report")
+    public String jobReport(@RequestParam("jobId") String jobId, Model model) {
+        try {
+            Map<String, Object> job = api.jobResult(jobId);
+            if (!"reviewed".equals(job.get("review_status"))) {
+                return "redirect:/verify/result?jobId=" + jobId;
+            }
+            Object finalResult = job.get("final_result");
+            if (!(finalResult instanceof Map)) {
+                finalResult = job.get("result");
+            }
+            model.addAttribute("result", finalResult);
+            model.addAttribute("filename", job.get("filename"));
+            model.addAttribute("jobId", jobId);
+            model.addAttribute("reportMode", "final");
+            model.addAttribute("review", job.get("review"));
+            model.addAttribute("reviewStatus", "reviewed");
+            return "result";
+        } catch (PythonApiService.ApiException e) {
+            model.addAttribute("queueTitle", "보고서가 만료되었습니다");
+            model.addAttribute("queueMessage",
+                    "분석 자료는 12시간 후 자동 삭제됩니다. 다시 검증해 주세요.");
+            return "queue";
+        } catch (Exception e) {
+            model.addAttribute("queueTitle", "보고서를 불러올 수 없습니다");
+            model.addAttribute("queueMessage", friendly(e));
+            return "queue";
+        }
+    }
+
+    /** 자동 분석 결과에 대한 사람 검토를 저장한다. */
+    @PostMapping("/verify/review")
+    public String review(@RequestParam Map<String, String> params, Model model) {
+        String jobId = params.get("jobId");
+        String reviewer = params.get("reviewer");
+        String comment = params.get("comment");
+        if (jobId == null || jobId.isBlank()) {
+            model.addAttribute("queueTitle", "검토를 저장하지 못했습니다");
+            model.addAttribute("queueMessage", "작업 ID가 없습니다. 다시 검증해 주세요.");
+            return "queue";
+        }
+        Map<String, String> decisions = new LinkedHashMap<>();
+        for (Map.Entry<String, String> entry : params.entrySet()) {
+            if (entry.getKey().startsWith("verdict_")) {
+                decisions.put(entry.getKey().substring("verdict_".length()), entry.getValue());
+            }
+        }
+        try {
+            api.reviewJob(jobId, reviewer, comment, decisions);
+            return "redirect:/verify/report?jobId=" + jobId;
+        } catch (Exception e) {
+            model.addAttribute("queueTitle", "검토를 저장하지 못했습니다");
             model.addAttribute("queueMessage", friendly(e));
             return "queue";
         }
@@ -202,6 +265,8 @@ public class VerifyController {
             model.addAttribute("result", result);
             model.addAttribute("filename",
                     (source == null || source.isBlank()) ? "(직접 입력)" : source);
+            model.addAttribute("reportMode", "text");
+            model.addAttribute("reviewStatus", "none");
             return "result";
         } catch (Exception e) {
             model.addAttribute("error", friendly(e));

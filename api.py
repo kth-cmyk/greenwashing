@@ -184,6 +184,28 @@ def job_result_api(job_id):
     return jsonify(info)
 
 
+@app.route("/api/jobs/<job_id>/review", methods=["POST"])
+def job_review_api(job_id):
+    if not JOB_ID_RE.match(job_id):
+        return jsonify({"code": "bad_job_id", "error": "잘못된 작업 ID입니다."}), 400
+    data = request.get_json(silent=True) or {}
+    try:
+        result = job_store.review(
+            job_id,
+            data.get("reviewer", ""),
+            data.get("comment", ""),
+            data.get("decisions") or {},
+        )
+    except ValueError as error:
+        return jsonify({"code": "review_invalid", "error": str(error)}), 400
+    except job_store_module.ReviewNotReady as error:
+        return jsonify({"code": "job_not_ready", "error": str(error)}), 409
+    if result is None:
+        return jsonify({"code": "job_not_found",
+                        "error": "작업을 찾을 수 없습니다. 보관 시간이 지났을 수 있습니다."}), 404
+    return jsonify(result)
+
+
 @app.route("/api/fetch-url", methods=["POST"])
 def fetch_url_api():
     """사용자가 지정한 URL 1개만 읽는다. 링크 탐색은 하지 않는다."""

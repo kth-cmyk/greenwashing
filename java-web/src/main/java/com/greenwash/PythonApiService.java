@@ -130,6 +130,24 @@ public class PythonApiService {
         return readResponse(res, "작업 결과");
     }
 
+    /** 사람 검토 결과와 최종 결과를 Python에 저장한다. */
+    public Map<String, Object> reviewJob(String jobId, String reviewer, String comment,
+                                         Map<String, String> decisions) throws Exception {
+        String encoded = URLEncoder.encode(jobId == null ? "" : jobId, StandardCharsets.UTF_8);
+        LinkedHashMap<String, Object> payload = new LinkedHashMap<>();
+        payload.put("reviewer", reviewer == null ? "" : reviewer);
+        payload.put("comment", comment == null ? "" : comment);
+        payload.put("decisions", decisions == null ? Map.of() : decisions);
+        String json = mapper.writeValueAsString(payload);
+        HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(baseUrl + "/api/jobs/" + encoded + "/review"))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8))
+                .build();
+        HttpResponse<String> res = http.send(request, HttpResponse.BodyHandlers.ofString());
+        return readResponse(res, "검토 저장");
+    }
+
     /** 진행 중인 검증/OCR 작업을 취소한다. */
     public void cancel(String jobId) throws Exception {
         if (jobId == null || jobId.isBlank()) {
