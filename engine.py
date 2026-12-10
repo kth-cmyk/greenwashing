@@ -39,6 +39,15 @@ MAX_PDF_BYTES = 50 * 1024 * 1024
 MAX_SCAN_BYTES = 30 * 1024 * 1024
 
 
+def ocr_workers():
+    """동시에 돌릴 OCR 페이지 수. 기본 2, 환경변수로 조정 (1~4)."""
+    try:
+        value = int(os.environ.get("GREENWASH_OCR_WORKERS", "2"))
+    except (TypeError, ValueError):
+        value = 2
+    return max(1, min(4, value))
+
+
 class PdfLimitError(Exception):
     """업로드 PDF가 처리 한도를 넘었을 때 input_readers가 InputError로 변환한다."""
 
@@ -264,7 +273,11 @@ def extract_pdf(data, max_pages=MAX_PDF_PAGES, ocr_max_pages=MAX_OCR_PAGES,
 
 
 def _ocr_pdf_bytes(data, sample_pages, ocr_max_pages, dpi):
-    """PyMuPDF 렌더 + Tesseract OCR. 엔진/패키지 미설치 시 None."""
+    """PyMuPDF 렌더 + Tesseract OCR. 엔진/패키지 미설치 시 None.
+
+    렌더링은 순차로 하고, Tesseract 실행만 ocr_workers()개까지 병렬로 돌린다.
+    결과 순서는 페이지 순서대로 유지한다. 작업 큐 자체는 1건만 처리한다.
+    """
     try:
         import pymupdf
     except ImportError:
@@ -272,24 +285,61 @@ def _ocr_pdf_bytes(data, sample_pages, ocr_max_pages, dpi):
 
     # 프로젝트 tessdata/ 에 한글 학습 데이터가 있으면 우선 사용
     local_tessdata = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tessdata")
+    job_id = job_control.current_job()
 
     doc = pymupdf.open(stream=data, filetype="pdf")
-    parts = []
+    images = []
     try:
-        for i in range(min(len(doc), ocr_max_pages, sample_pages or ocr_max_pages)):
-            job_control.raise_if_cancelled()
+        count = min(len(doc), ocr_max_pages, sample_pages or ocr_max_pages)
+        for i in range(count):
+            job_control.raise_if_cancelled(job_id)
             pix = doc[i].get_pixmap(dpi=dpi)
+            images.append(pix.tobytes("png"))
+    finally:
+        doc.close()
+
+    workers = ocr_workers()
+    if workers <= 1 or len(images) <= 1:
+        parts = []
+        for image in images:
+            job_control.raise_if_cancelled(job_id)
             try:
-                parts.append(ocr_runner.run(pix.tobytes("png"), local_tessdata))
+                parts.append(ocr_runner.run(
+                    image, local_tessdata, job_id=job_id))
             except ocr_runner.OcrUnavailable:
                 return None
             except job_control.Cancelled:
                 raise
             except Exception:
                 return None
-            job_control.raise_if_cancelled()
-    finally:
-        doc.close()
+            job_control.raise_if_cancelled(job_id)
+        return "\n".join(parts)
+
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="ocr") as executor:
+        futures = []
+        try:
+            for image in images:
+                job_control.raise_if_cancelled(job_id)
+                futures.append(executor.submit(
+                    ocr_runner.run, image, local_tessdata, 0.15, job_id))
+            parts = []
+            for future in futures:
+                parts.append(future.result())
+        except ocr_runner.OcrUnavailable:
+            for future in futures:
+                future.cancel()
+            return None
+        except job_control.Cancelled:
+            for future in futures:
+                future.cancel()
+            raise
+        except Exception:
+            for future in futures:
+                future.cancel()
+            return None
+    job_control.raise_if_cancelled(job_id)
     return "\n".join(parts)
 
 

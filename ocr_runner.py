@@ -46,8 +46,12 @@ def _language(tessdata_dir):
     return "eng"
 
 
-def run(image_bytes, tessdata_dir, poll_seconds=0.15):
-    """이미지 바이트를 OCR한다. 취소되면 즉시 프로세스를 종료한다."""
+def run(image_bytes, tessdata_dir, poll_seconds=0.15, job_id=None):
+    """이미지 바이트를 OCR한다. 취소되면 즉시 프로세스를 종료한다.
+
+    병렬 워커 스레드에서는 스레드 로컬 취소 상태가 비어 있으므로
+    호출자가 job_id를 명시적으로 넘겨야 한다.
+    """
     tess = find_tesseract()
     if tess is None:
         raise OcrUnavailable("OCR 엔진(Tesseract)을 찾지 못했습니다.")
@@ -61,12 +65,16 @@ def run(image_bytes, tessdata_dir, poll_seconds=0.15):
         if tessdata_dir and os.path.isdir(tessdata_dir):
             command.extend(["--tessdata-dir", tessdata_dir])
 
+        # 페이지 병렬 실행과 겹치지 않도록 Tesseract 내부 스레드는 1개로 제한한다.
+        env = dict(os.environ)
+        env.setdefault("OMP_THREAD_LIMIT", "1")
+
         flags = 0
         if os.name == "nt":
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         proc = subprocess.Popen(
             command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            creationflags=flags)
+            creationflags=flags, env=env)
         out_chunks = []
         err_chunks = []
         out_thread = threading.Thread(
@@ -77,7 +85,7 @@ def run(image_bytes, tessdata_dir, poll_seconds=0.15):
         err_thread.start()
         try:
             while True:
-                if job_control.is_cancelled():
+                if job_control.is_cancelled(job_id):
                     proc.kill()
                     proc.wait()
                     raise job_control.Cancelled()

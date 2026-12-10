@@ -5,7 +5,9 @@ import io
 import os
 import sys
 import threading
+import time
 import unittest
+import unittest.mock
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -13,6 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import engine
 import input_readers
+import ocr_runner
 import web_fetch
 
 import api
@@ -119,6 +122,41 @@ class OfficeTest(unittest.TestCase):
         error = engine.pdf_size_error(False, engine.MAX_SCAN_BYTES + 1)
         self.assertEqual(error.code, "scan_pdf_too_large")
         self.assertIn("30MB", error.message)
+
+    def test_ocr_workers_env(self):
+        with unittest.mock.patch.dict(os.environ, {"GREENWASH_OCR_WORKERS": "3"}):
+            self.assertEqual(engine.ocr_workers(), 3)
+        with unittest.mock.patch.dict(os.environ, {"GREENWASH_OCR_WORKERS": "99"}):
+            self.assertEqual(engine.ocr_workers(), 4)
+        with unittest.mock.patch.dict(os.environ, {"GREENWASH_OCR_WORKERS": "bad"}):
+            self.assertEqual(engine.ocr_workers(), 2)
+
+    def test_ocr_parallel_preserves_page_order(self):
+        import pymupdf
+        from PIL import Image
+
+        doc = pymupdf.open()
+        widths = [595, 610, 625]
+        for width in widths:
+            doc.new_page(width=width, height=842)
+        raw = doc.tobytes()
+        doc.close()
+
+        def fake_run(image_bytes, tessdata_dir=None, poll_seconds=0.15, job_id=None):
+            with Image.open(io.BytesIO(image_bytes)) as img:
+                width = img.width
+            # 앞 페이지가 늦게 끝나도록 해 완료 순서와 입력 순서를 다르게 한다.
+            time.sleep(max(0.0, (1700 - width) / 1000.0))
+            return "W{}".format(width)
+
+        with unittest.mock.patch.dict(os.environ, {"GREENWASH_OCR_WORKERS": "3"}), \
+                unittest.mock.patch.object(ocr_runner, "run", fake_run):
+            text = engine._ocr_pdf_bytes(raw, 3, 3, 72)
+        lines = text.split("\n")
+        self.assertEqual(len(lines), 3)
+        self.assertTrue(lines[0].endswith("W1653") or lines[0].startswith("W"))
+        widths_px = [int(line[1:]) for line in lines]
+        self.assertEqual(widths_px, sorted(widths_px))
 
     def test_image_ocr(self):
         from PIL import Image, ImageDraw

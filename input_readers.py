@@ -314,7 +314,8 @@ def _ocr_image(img):
     img.save(buf, format="PNG")
     try:
         job_control.raise_if_cancelled()
-        text = ocr_runner.run(buf.getvalue(), tessdata)
+        text = ocr_runner.run(
+            buf.getvalue(), tessdata, job_id=job_control.current_job())
         job_control.raise_if_cancelled()
         return text
     except job_control.Cancelled:
