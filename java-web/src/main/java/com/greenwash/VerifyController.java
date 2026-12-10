@@ -42,16 +42,8 @@ public class VerifyController {
         if ("1".equals(cancelled)) {
             model.addAttribute("warning", "처리 취소되었습니다. 파일을 다시 선택해 주세요.");
         }
-        if ("coverage".equals(active) || "stats".equals(active)) {
+        if ("stats".equals(active)) {
             model.addAttribute("coverage", api.coverage());
-        }
-        if ("coverage".equals(active)) {
-            model.addAttribute("accuracy", api.accuracy());
-            model.addAttribute("certResult", api.certifications("", "", "", ""));
-            model.addAttribute("query", "");
-            model.addAttribute("scope", "");
-            model.addAttribute("attribute", "");
-            model.addAttribute("support", "");
         }
         if ("search".equals(active)) {
             model.addAttribute("productCategories", api.productCategories());
@@ -348,26 +340,6 @@ public class VerifyController {
         return indexWith("search", model);
     }
 
-    @GetMapping("/coverage")
-    public String coverage(@RequestParam(value = "q", required = false) String q,
-                           @RequestParam(value = "scope", required = false) String scope,
-                           @RequestParam(value = "attribute", required = false) String attribute,
-                           @RequestParam(value = "support", required = false) String support,
-                           Model model) {
-        try {
-            model.addAttribute("coverage", api.coverage());
-            model.addAttribute("accuracy", api.accuracy());
-            model.addAttribute("certResult", api.certifications(q, scope, attribute, support));
-            model.addAttribute("query", q);
-            model.addAttribute("scope", scope);
-            model.addAttribute("attribute", attribute);
-            model.addAttribute("support", support);
-        } catch (Exception e) {
-            model.addAttribute("error", "인증 목록 오류: " + friendly(e));
-        }
-        return indexWith("coverage", model);
-    }
-
     /** 업로드 용량 초과 — 인덱스로 돌려보내고 배너로 안내. */
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     public String tooLarge(MaxUploadSizeExceededException e, RedirectAttributes ra) {
@@ -416,14 +388,6 @@ public class VerifyController {
         model.addAttribute("stats", api.stats());
         model.addAttribute("pythonUp", api.ping());
         model.addAttribute("activeTab", tab);
-        if ("coverage".equals(tab)) {
-            if (!model.containsAttribute("coverage")) {
-                model.addAttribute("coverage", api.coverage());
-            }
-            if (!model.containsAttribute("accuracy")) {
-                model.addAttribute("accuracy", api.accuracy());
-            }
-        }
         if ("search".equals(tab) && !model.containsAttribute("productCategories")) {
             model.addAttribute("productCategories", api.productCategories());
         }

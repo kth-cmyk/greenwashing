@@ -45,10 +45,6 @@
                th:attr="aria-current=${activeTab == 'search' ? 'page' : null}">
                 <span class="tab__no" aria-hidden="true">03</span>제품 검색
             </a>
-            <a class="tab" th:classappend="${activeTab == 'coverage'} ? 'is-active'" th:href="@{/coverage}"
-               th:attr="aria-current=${activeTab == 'coverage' ? 'page' : null}">
-                <span class="tab__no" aria-hidden="true">04</span>인증 커버리지
-            </a>
         </nav>
     </div>
 </header>
@@ -223,7 +219,7 @@
             <div>
                 <h2>DB 현황</h2>
             </div>
-            <p class="note">검증 엔진이 사용하는 공식 데이터셋의 규모와 출처입니다.</p>
+            <p class="note">검증 엔진이 사용하는 공식 데이터셋의 규모·출처·지원 인증입니다.</p>
         </div>
 
         <div class="banner banner--error" role="alert" th:if="${stats['engine_error']}"
@@ -287,106 +283,37 @@
             <div class="card">
                 <div class="card__head">
                     <div>
-                        <p class="eyebrow">Stack</p>
-                        <h3>시스템 구성</h3>
+                        <p class="eyebrow">Certifications</p>
+                        <h3>현재 지원되는 인증</h3>
                     </div>
-                    <span class="hint">2-tier</span>
+                    <span class="hint"
+                          th:if="${coverage != null and coverage['all'] != null}"
+                          th:text="${coverage['all']['summary']['full'] + coverage['all']['summary']['partial']} + '종'">6종</span>
                 </div>
-                <ul class="rows">
-                    <li>
-                        <span class="k">Python 검증 엔진 · Flask</span>
-                        <span class="v">주장 추출 · DB 대조 · 판정</span>
-                    </li>
-                    <li>
-                        <span class="k">Java 웹앱 · Spring Boot</span>
-                        <span class="v">화면 · 업로드 · 검색</span>
-                    </li>
-                    <li>
-                        <span class="k">SQLite 단일 DB</span>
-                        <span class="v" th:text="${stats['db_size_mb']} + ' MB'">99.6 MB</span>
-                    </li>
-                    <li>
-                        <span class="k">OCR · Tesseract kor + eng</span>
-                        <span class="v">스캔 PDF 대응</span>
+                <ul class="rows" th:if="${coverage != null and coverage['all'] != null}">
+                    <li th:each="item : ${coverage['all']['items']}"
+                        th:if="${item['status'] != '범위 밖'}">
+                        <span class="k">
+                            <span th:text="${item['name']}">환경표지</span>
+                            <small th:text="${item['organization']}">한국환경산업기술원</small>
+                        </span>
+                        <span class="v">
+                            <span class="badge"
+                                  th:classappend="${item['status'] == '지원'} ? 'badge--ok' : 'badge--warn'"
+                                  th:text="${item['status']}">지원</span>
+                            <span th:text="${#numbers.formatInteger(item['db_count'], 0, 'COMMA')} + '건'">0건</span>
+                        </span>
                     </li>
                 </ul>
+                <p class="footnote" th:if="${coverage == null or coverage['all'] == null}">
+                    인증 지원 현황을 불러오지 못했습니다.
+                </p>
+                <p class="footnote" th:if="${coverage != null and coverage['all'] != null}">
+                    현재 DB 기준 지원·부분 지원 인증만 표시합니다. 범위 밖 인증은 제외했습니다.
+                </p>
             </div>
         </div>
 
-        <div class="card datatypes-card" th:if="${coverage != null and coverage['data_types'] != null}">
-            <div class="card__head">
-                <div>
-                    <p class="eyebrow">Data Types</p>
-                    <h3>데이터 종류 총정리</h3>
-                </div>
-                <span class="hint" th:text="${coverage['data_types']['summary']['total']} + '종'">28종</span>
-            </div>
-            <p class="note">
-                수집 → DB화 → 엔진 → 화면 4단계 기준입니다. 숫자는 조회 시점의 DB에서 계산합니다.
-            </p>
-
-            <div class="dt-summary">
-                <span class="badge badge--ok"
-                      th:text="'완료 ' + ${coverage['data_types']['summary']['done']}">완료 18</span>
-                <span class="badge badge--warn"
-                      th:text="'부분 ' + ${coverage['data_types']['summary']['partial']}">부분 4</span>
-                <span class="badge badge--unknown"
-                      th:text="'미착수 ' + ${coverage['data_types']['summary']['missing']}">미착수 5</span>
-                <span class="badge badge--out"
-                      th:text="'범위 밖 ' + ${coverage['data_types']['summary']['out']}">범위 밖 1</span>
-                <span class="dt-summary__rate"
-                      th:text="'구현 완료율 ' + ${#numbers.formatDecimal(coverage['data_types']['summary']['done_rate'], 1, 1)} + '%'">구현 완료율 64.3%</span>
-            </div>
-
-            <div class="table-wrap">
-                <table class="table table--datatypes">
-                    <caption class="sr-only">데이터 종류 28종의 수집·DB화·엔진·화면 구현 현황</caption>
-                    <thead>
-                    <tr>
-                        <th scope="col">데이터 종류</th>
-                        <th scope="col">규모</th>
-                        <th scope="col">수집</th>
-                        <th scope="col">DB화</th>
-                        <th scope="col">엔진</th>
-                        <th scope="col">화면</th>
-                        <th scope="col">상태</th>
-                    </tr>
-                    </thead>
-                    <tbody>
-                    <th:block th:each="cat : ${coverage['data_types']['categories']}">
-                        <tr class="dt-group">
-                            <td colspan="7" th:text="${cat['name']}">A. 검증 입력 데이터</td>
-                        </tr>
-                        <tr th:each="item : ${cat['items']}">
-                            <td>
-                                <span class="cell-title" th:text="${item['name']}">텍스트 PDF</span>
-                                <span class="cell-note" th:text="${item['note']}">설명</span>
-                            </td>
-                            <td class="num" th:text="${item['count_text']}">0건</td>
-                            <td th:each="st : ${item['stages']}">
-                                <span class="badge"
-                                      th:classappend="${st['state'] == 'done'} ? 'badge--ok'
-                                                      : (${st['state'] == 'partial'} ? 'badge--warn'
-                                                      : (${st['state'] == 'missing'} ? 'badge--unknown' : 'badge--out'))"
-                                      th:text="${st['label']}">완료</span>
-                            </td>
-                            <td>
-                                <span class="badge"
-                                      th:classappend="${item['status_state'] == 'done'} ? 'badge--ok'
-                                                      : (${item['status_state'] == 'partial'} ? 'badge--warn'
-                                                      : (${item['status_state'] == 'missing'} ? 'badge--unknown' : 'badge--out'))"
-                                      th:text="${item['status']}">완료</span>
-                            </td>
-                        </tr>
-                    </th:block>
-                    </tbody>
-                </table>
-            </div>
-            <p class="footnote">
-                수집은 원본 확보, DB화는 SQLite 저장, 엔진은 판정 로직 사용, 화면은 탭 조회를 뜻합니다.
-                PDF 코퍼스와 병합 이력은 DB에만 있고 엔진에서 쓰이지 않아 부분 구현으로 표시했습니다.
-            </p>
-        </div>
     </section>
 
     <!-- ═══════════ 03 제품 검색 ═══════════ -->
@@ -553,372 +480,10 @@
         </div>
     </section>
 
-    <!-- ═══════════ 04 인증 커버리지 ═══════════ -->
-    <section class="reveal" th:if="${activeTab == 'coverage'}" aria-label="인증 커버리지">
-        <div class="section-head">
-            <div>
-                <h2>인증 커버리지</h2>
-            </div>
-            <p class="note">인증 32종을 범위와 속성으로 분류하고, DB 반영 상태와 정확도 평가를 함께 공개합니다.</p>
-        </div>
-
-        <div class="banner banner--error" role="alert"
-             th:if="${coverage == null or coverage['engine_error'] != null}"
-             th:text="${coverage != null and coverage['engine_error'] != null
-                       ? '커버리지 데이터를 불러오지 못했습니다 (' + coverage['engine_error'] + '). python api.py를 실행해 주세요.'
-                       : '커버리지 데이터를 불러오지 못했습니다. python api.py를 실행해 주세요.'}">
-            커버리지 데이터를 불러오지 못했습니다.
-        </div>
-
-        <th:block th:if="${coverage != null and coverage['engine_error'] == null}">
-            <div class="coverage-grid">
-                <article class="coverage-card coverage-card--primary">
-                    <p class="eyebrow">Primary 5</p>
-                    <h3 th:text="${coverage['primary']['label']}">핵심 제품/자재 인증 5종</h3>
-                    <p class="coverage-rate">
-                        <b th:text="${#numbers.formatDecimal(coverage['primary']['summary']['full_rate'], 1, 1)} + '%'">100.0%</b>
-                        <span>완전 지원</span>
-                    </p>
-                    <div class="meter" role="img"
-                         th:attr="aria-label=${'핵심 5종 완전 지원 ' + coverage['primary']['summary']['full_rate'] + '%'}">
-                        <span th:style="'width:' + ${coverage['primary']['summary']['full_rate']} + '%'"></span>
-                    </div>
-                    <p class="coverage-meta">
-                        데이터 반영 <b th:text="${#numbers.formatDecimal(coverage['primary']['summary']['data_rate'], 1, 1)} + '%'">100.0%</b>
-                        <span th:text="'지원 ' + ${coverage['primary']['summary']['full']}
-                                     + ' / 부분 ' + ${coverage['primary']['summary']['partial']}
-                                     + ' / 미지원 ' + ${coverage['primary']['summary']['missing']}
-                                     + ' / 범위 밖 ' + ${coverage['primary']['summary']['out']}">지원 4 / 부분 0 / 미지원 1 / 범위 밖 0</span>
-                    </p>
-                </article>
-
-                <article class="coverage-card">
-                    <p class="eyebrow">Domestic</p>
-                    <h3 th:text="${coverage['domestic']['label']}">국내 친환경 관련 인증</h3>
-                    <p class="coverage-rate">
-                        <b th:text="${#numbers.formatDecimal(coverage['domestic']['summary']['full_rate'], 1, 1)} + '%'">23.5%</b>
-                        <span>완전 지원</span>
-                    </p>
-                    <div class="meter" role="img"
-                         th:attr="aria-label=${'국내 인증 완전 지원 ' + coverage['domestic']['summary']['full_rate'] + '%'}">
-                        <span th:style="'width:' + ${coverage['domestic']['summary']['full_rate']} + '%'"></span>
-                    </div>
-                    <p class="coverage-meta">
-                        데이터 반영 <b th:text="${#numbers.formatDecimal(coverage['domestic']['summary']['data_rate'], 1, 1)} + '%'">29.4%</b>
-                        <span th:text="'총 ' + ${coverage['domestic']['summary']['total']} + '종 · 지원 '
-                                     + ${coverage['domestic']['summary']['full']} + ' / 부분 '
-                                     + ${coverage['domestic']['summary']['partial']} + ' / 미지원 '
-                                     + ${coverage['domestic']['summary']['missing']} + ' / 범위 밖 '
-                                     + ${coverage['domestic']['summary']['out']}">총 17종</span>
-                    </p>
-                </article>
-
-                <article class="coverage-card">
-                    <p class="eyebrow">All</p>
-                    <h3 th:text="${coverage['all']['label']}">분류한 인증 전체</h3>
-                    <p class="coverage-rate">
-                        <b th:text="${#numbers.formatDecimal(coverage['all']['summary']['full_rate'], 1, 1)} + '%'">12.5%</b>
-                        <span>완전 지원</span>
-                    </p>
-                    <div class="meter" role="img"
-                         th:attr="aria-label=${'전체 인증 완전 지원 ' + coverage['all']['summary']['full_rate'] + '%'}">
-                        <span th:style="'width:' + ${coverage['all']['summary']['full_rate']} + '%'"></span>
-                    </div>
-                    <p class="coverage-meta">
-                        데이터 반영 <b th:text="${#numbers.formatDecimal(coverage['all']['summary']['data_rate'], 1, 1)} + '%'">15.6%</b>
-                        <span th:text="'총 ' + ${coverage['all']['summary']['total']} + '종 · 지원 '
-                                     + ${coverage['all']['summary']['full']} + ' / 부분 '
-                                     + ${coverage['all']['summary']['partial']} + ' / 미지원 '
-                                     + ${coverage['all']['summary']['missing']} + ' / 범위 밖 '
-                                     + ${coverage['all']['summary']['out']}">총 32종</span>
-                    </p>
-                </article>
-            </div>
-
-            <div class="scope-grid">
-                <article class="scope-card" th:each="g : ${coverage['by_scope']}">
-                    <div class="scope-card__head">
-                        <span class="tag tag--scope" th:text="${g['scope']}">제품/자재</span>
-                        <span class="scope-card__count" th:text="${g['summary']['total']} + '종'">10종</span>
-                    </div>
-                    <p class="scope-card__rate" th:text="${#numbers.formatDecimal(g['summary']['data_rate'], 1, 1)} + '%'">50.0%</p>
-                    <p class="scope-card__label">데이터 반영률</p>
-                    <div class="meter" role="img"
-                         th:attr="aria-label=${g['scope'] + ' 데이터 반영률 ' + g['summary']['data_rate'] + '%'}">
-                        <span th:style="'width:' + ${g['summary']['data_rate']} + '%'"></span>
-                    </div>
-                    <p class="coverage-meta"
-                       th:text="'지원 ' + ${g['summary']['full']} + ' / 부분 ' + ${g['summary']['partial']}
-                              + ' / 미지원 ' + ${g['summary']['missing']} + ' / 범위 밖 ' + ${g['summary']['out']}">
-                        지원 4 / 부분 1 / 미지원 1 / 범위 밖 4
-                    </p>
-                </article>
-            </div>
-
-            <div class="card coverage-catalog">
-                <div class="result-head">
-                    <h3>검색 가능한 인증 목록</h3>
-                    <span class="count" th:if="${certResult != null}"
-                          th:text="${#numbers.formatInteger(certResult['count'], 0, 'COMMA')} + ' 종'">32 종</span>
-                </div>
-
-                <form method="get" action="/coverage" class="filterbar" role="search" th:if="${certResult != null}">
-                    <label class="filter filter--grow">
-                        <span class="filter__label">검색</span>
-                        <input type="text" name="q" th:value="${query}" placeholder="인증명, 기관, 근거 법령">
-                    </label>
-                    <label class="filter">
-                        <span class="filter__label">범위</span>
-                        <select name="scope">
-                            <option value="">전체</option>
-                            <option th:each="s : ${certResult['filters']['scopes']}" th:value="${s}"
-                                    th:text="${s}" th:selected="${scope == s}">제품/자재</option>
-                        </select>
-                    </label>
-                    <label class="filter">
-                        <span class="filter__label">속성</span>
-                        <select name="attribute">
-                            <option value="">전체</option>
-                            <option th:each="a : ${certResult['filters']['attributes']}" th:value="${a}"
-                                    th:text="${a}" th:selected="${attribute == a}">환경성</option>
-                        </select>
-                    </label>
-                    <label class="filter">
-                        <span class="filter__label">반영 상태</span>
-                        <select name="support">
-                            <option value="">전체</option>
-                            <option th:each="s : ${certResult['filters']['supports']}" th:value="${s}"
-                                    th:text="${s}" th:selected="${support == s}">지원</option>
-                        </select>
-                    </label>
-                    <button type="submit" class="btn">인증 검색</button>
-                </form>
-
-                <div class="table-wrap" th:if="${certResult != null and certResult['count'] > 0}">
-                    <table class="table table--cert table--stack">
-                        <thead>
-                        <tr>
-                            <th scope="col">인증</th>
-                            <th scope="col">범위</th>
-                            <th scope="col">속성</th>
-                            <th scope="col">기관</th>
-                            <th scope="col">DB 반영</th>
-                            <th scope="col">상태</th>
-                        </tr>
-                        </thead>
-                        <tbody>
-                        <tr th:each="item : ${certResult['items']}">
-                            <td data-label="인증">
-                                <div class="cell-body">
-                                    <span class="cell-title" th:text="${item['name']}">환경표지</span>
-                                    <span class="tag tag--primary" th:if="${item['primary']}">핵심</span>
-                                    <span class="cell-note" th:text="${item['note']}">설명</span>
-                                </div>
-                            </td>
-                            <td data-label="범위"><span class="tag tag--scope" th:text="${item['scope']}">제품/자재</span></td>
-                            <td data-label="속성">
-                                <span class="tag-row">
-                                    <span class="tag" th:each="a : ${item['attributes']}" th:text="${a}">환경성</span>
-                                </span>
-                            </td>
-                            <td data-label="기관" class="sub" th:text="${item['organization']}">한국환경산업기술원</td>
-                            <td data-label="DB 반영" class="num">
-                                <div class="cell-body">
-                                    <span th:text="${#numbers.formatInteger(item['db_count'], 0, 'COMMA')} + '건'">0건</span>
-                                    <span class="cell-note"
-                                          th:text="'유효 ' + ${item['valid_count']} + ' / 만료 ' + ${item['expired_count']}
-                                                 + ' / 취소 ' + ${item['cancelled_count']} + ' / 미상 ' + ${item['unknown_count']}">유효 0 / 만료 0 / 취소 0 / 미상 0</span>
-                                </div>
-                            </td>
-                            <td data-label="상태">
-                                <span class="badge"
-                                      th:classappend="${item['status'] == '지원'} ? 'badge--ok'
-                                                      : (${item['status'] == '부분 지원'} ? 'badge--warn'
-                                                      : (${item['status'] == '미지원'} ? 'badge--unknown' : 'badge--out'))"
-                                      th:text="${item['status']}">지원</span>
-                            </td>
-                        </tr>
-                        </tbody>
-                    </table>
-                </div>
-
-                <div class="empty" th:if="${certResult != null and certResult['count'] == 0}">
-                    <strong>조건에 맞는 인증이 없습니다</strong>
-                    검색어를 줄이거나 범위·속성 필터를 초기화해 보세요.
-                </div>
-            </div>
-
-            <div class="card accuracy-card" th:if="${accuracy != null and accuracy['available']}">
-                <div class="result-head">
-                    <h3>정확도 평가</h3>
-                    <span class="count"
-                          th:text="${accuracy['dataset']['cases']} + ' cases / ' + ${accuracy['dataset']['claims']} + ' claims'">120 cases</span>
-                </div>
-
-                <div class="accuracy-note">
-                    <p>
-                        공식 DB 레코드에서 만든 <b th:text="${accuracy['dataset']['cases']} + '건'">123건</b>
-                        큐레이션 골든셋(<span th:text="${accuracy['dataset']['groups']} + '개 그룹'">18개 그룹</span>,
-                        기대 주장 <span th:text="${accuracy['dataset']['claims']} + '건'">131건</span>)으로
-                        현재 엔진과 수정 전 baseline을 같은 조건에서 비교했습니다.
-                    </p>
-                    <p class="footnote">
-                        평가 기준일 <span th:text="${accuracy['today']}">2026-11-06</span>.
-                        100%는 이 골든셋 기준 결과이며, 실제 임의 문서 전체의 성능으로 일반화하지 않습니다.
-                    </p>
-                </div>
-
-                <div class="table-wrap">
-                    <table class="table table--accuracy table--stack">
-                        <thead>
-                        <tr>
-                            <th scope="col">지표</th>
-                            <th scope="col">현재 엔진</th>
-                            <th scope="col">baseline</th>
-                            <th scope="col">개선</th>
-                        </tr>
-                        </thead>
-                        <tbody>
-                        <tr>
-                            <td data-label="지표">제품 식별 정확도</td>
-                            <td data-label="현재 엔진" class="num" th:text="${#numbers.formatDecimal(accuracy['current']['summary']['product_identity_accuracy'], 1, 1)} + '%'">100.0%</td>
-                            <td data-label="baseline" class="num" th:text="${#numbers.formatDecimal(accuracy['baseline']['summary']['product_identity_accuracy'], 1, 1)} + '%'">39.2%</td>
-                            <td data-label="개선" class="num delta-up" th:text="'+' + ${#numbers.formatDecimal(accuracy['delta']['product_identity_accuracy'], 1, 1)} + 'p'">+60.8p</td>
-                        </tr>
-                        <tr>
-                            <td data-label="지표">판정 정확도</td>
-                            <td data-label="현재 엔진" class="num" th:text="${#numbers.formatDecimal(accuracy['current']['summary']['verdict_accuracy'], 1, 1)} + '%'">100.0%</td>
-                            <td data-label="baseline" class="num" th:text="${#numbers.formatDecimal(accuracy['baseline']['summary']['verdict_accuracy'], 1, 1)} + '%'">42.2%</td>
-                            <td data-label="개선" class="num delta-up" th:text="'+' + ${#numbers.formatDecimal(accuracy['delta']['verdict_accuracy'], 1, 1)} + 'p'">+57.8p</td>
-                        </tr>
-                        <tr>
-                            <td data-label="지표">등급 정확도</td>
-                            <td data-label="현재 엔진" class="num" th:text="${#numbers.formatDecimal(accuracy['current']['summary']['grade_accuracy'], 1, 1)} + '%'">100.0%</td>
-                            <td data-label="baseline" class="num" th:text="${#numbers.formatDecimal(accuracy['baseline']['summary']['grade_accuracy'], 1, 1)} + '%'">47.5%</td>
-                            <td data-label="개선" class="num delta-up" th:text="'+' + ${#numbers.formatDecimal(accuracy['delta']['grade_accuracy'], 1, 1)} + 'p'">+52.5p</td>
-                        </tr>
-                        <tr>
-                            <td data-label="지표">거짓 긍정률 (낮을수록 좋음)</td>
-                            <td data-label="현재 엔진" class="num" th:text="${#numbers.formatDecimal(accuracy['current']['summary']['false_positive_rate'], 1, 1)} + '%'">0.0%</td>
-                            <td data-label="baseline" class="num" th:text="${#numbers.formatDecimal(accuracy['baseline']['summary']['false_positive_rate'], 1, 1)} + '%'">33.3%</td>
-                            <td data-label="개선" class="num delta-up" th:text="${#numbers.formatDecimal(accuracy['delta']['false_positive_rate'], 1, 1)} + 'p'">-33.3p</td>
-                        </tr>
-                        <tr>
-                            <td data-label="지표">케이스 전체 일치율</td>
-                            <td data-label="현재 엔진" class="num" th:text="${#numbers.formatDecimal(accuracy['current']['summary']['exact_case_accuracy'], 1, 1)} + '%'">100.0%</td>
-                            <td data-label="baseline" class="num" th:text="${#numbers.formatDecimal(accuracy['baseline']['summary']['exact_case_accuracy'], 1, 1)} + '%'">21.7%</td>
-                            <td data-label="개선" class="num delta-up" th:text="'+' + ${#numbers.formatDecimal(accuracy['delta']['exact_case_accuracy'], 1, 1)} + 'p'">+78.3p</td>
-                        </tr>
-                        <tr>
-                            <td data-label="지표">주장 추출 F1</td>
-                            <td data-label="현재 엔진" class="num" th:text="${#numbers.formatDecimal(accuracy['current']['summary']['claim_f1'], 1, 1)} + '%'">100.0%</td>
-                            <td data-label="baseline" class="num" th:text="${#numbers.formatDecimal(accuracy['baseline']['summary']['claim_f1'], 1, 1)} + '%'">93.3%</td>
-                            <td data-label="개선" class="num delta-up" th:text="'+' + ${#numbers.formatDecimal(accuracy['delta']['claim_f1'], 1, 1)} + 'p'">+6.7p</td>
-                        </tr>
-                        </tbody>
-                    </table>
-                </div>
-
-                <h4 class="subhead">혼동 행렬 (현재 엔진, 행 = 기대 판정)</h4>
-                <div class="table-wrap">
-                    <table class="table table--confusion">
-                        <thead>
-                        <tr>
-                            <th scope="col">기대 판정 / 실제 판정</th>
-                            <th scope="col">확인</th>
-                            <th scope="col">주의</th>
-                            <th scope="col">경고</th>
-                            <th scope="col">판정 불가</th>
-                            <th scope="col">미추출</th>
-                        </tr>
-                        </thead>
-                        <tbody>
-                        <tr th:each="row : ${accuracy['current']['confusion']}">
-                            <td th:text="${row['expected']}">확인</td>
-                            <td class="num" th:text="${row['확인']}">0</td>
-                            <td class="num" th:text="${row['주의']}">0</td>
-                            <td class="num" th:text="${row['경고']}">0</td>
-                            <td class="num" th:text="${row['판정 불가']}">0</td>
-                            <td class="num" th:text="${row['미추출']}">0</td>
-                        </tr>
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-
-            <div class="empty" th:if="${accuracy != null and !accuracy['available']}">
-                <strong>정확도 평가 결과가 없습니다</strong>
-                <span th:text="${accuracy['message']}">python evaluate.py를 실행하세요.</span>
-            </div>
-
-            <div class="card unable-card">
-                <div class="card__head">
-                    <div>
-                        <p class="eyebrow">Unknown</p>
-                        <h3>판정 불가 사유</h3>
-                    </div>
-                    <span class="hint">4단계 판정</span>
-                </div>
-                <ul class="reason-list">
-                    <li th:each="r : ${coverage['unable_reasons']}">
-                        <b th:text="${r['label']}">제품 미식별</b>
-                        <span th:text="${r['detail']}">사유 설명</span>
-                    </li>
-                </ul>
-            </div>
-
-            <div class="card claim-class-card">
-                <div class="card__head">
-                    <div>
-                        <p class="eyebrow">Claims</p>
-                        <h3>주장 분류 체계</h3>
-                    </div>
-                    <span class="hint" th:text="${#lists.size(coverage['claims'])} + ' types'">22 types</span>
-                </div>
-                <div class="table-wrap">
-                    <table class="table table--claims table--stack">
-                        <thead>
-                        <tr>
-                            <th scope="col">주장</th>
-                            <th scope="col">분류</th>
-                            <th scope="col">속성</th>
-                            <th scope="col">검증 방법</th>
-                            <th scope="col">필요 근거</th>
-                        </tr>
-                        </thead>
-                        <tbody>
-                        <tr th:each="c : ${coverage['claims']}">
-                            <td data-label="주장" th:text="${c['claim']}">주장</td>
-                            <td data-label="분류" class="sub" th:text="${c['subcategory']}">분류</td>
-                            <td data-label="속성">
-                                <span class="tag-row">
-                                    <span class="tag" th:each="a : ${c['attributes']}" th:text="${a}">환경성</span>
-                                </span>
-                            </td>
-                            <td data-label="검증 방법">
-                                <span class="badge"
-                                      th:classappend="${c['verification'] == 'cert'} ? 'badge--ok'
-                                                      : (${c['verification'] == 'test'} ? 'badge--out'
-                                                      : 'badge--unknown')"
-                                      th:text="${c['verification'] == 'cert'} ? '인증 대조'
-                                             : (${c['verification'] == 'test'} ? '시험성적서'
-                                             : (${c['verification'] == 'out'} ? 'DB 범위 밖' : '미분류'))">
-                                    인증 대조
-                                </span>
-                            </td>
-                            <td data-label="필요 근거" class="sub" th:text="${c['needed']}">필요 근거</td>
-                        </tr>
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-        </th:block>
-    </section>
 </main>
 
 <footer class="wrap footer">
-    <span>그린워싱 검증 · 공식 DB 근거 대조</span>
-    <span class="sys">Ink &amp; Paper</span>
+    <span>서울과학기술대학교 건축프로그래밍 2반 2조@2026</span>
 </footer>
 
 <div class="process-overlay" id="processOverlay" hidden>
