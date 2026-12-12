@@ -61,7 +61,7 @@ def run(image_bytes, tessdata_dir, poll_seconds=0.15, job_id=None):
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(image_bytes)
-        command = [tess, image_path, "stdout", "-l", lang]
+        command = [tess, image_path, "stdout", "--oem", "1", "-l", lang]
         if tessdata_dir and os.path.isdir(tessdata_dir):
             command.extend(["--tessdata-dir", tessdata_dir])
 

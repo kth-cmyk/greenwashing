@@ -30,13 +30,13 @@ def build_pipeline():
         ("word", TfidfVectorizer(lowercase=True, ngram_range=(1, 2), min_df=2,
                                  max_features=20000, sublinear_tf=True)),
         ("char", TfidfVectorizer(lowercase=True, analyzer="char_wb",
-                                 ngram_range=(3, 5), min_df=2,
-                                 max_features=20000, sublinear_tf=True)),
+                                 ngram_range=(2, 5), min_df=2,
+                                 max_features=25000, sublinear_tf=True)),
     ])
     return Pipeline([
         ("feats", feats),
         ("clf", LogisticRegression(max_iter=1000, class_weight="balanced",
-                                   C=1.0, solver="liblinear")),
+                                   solver="lbfgs")),
     ])
 
 
@@ -62,9 +62,9 @@ def main():
         "n_real_positive": sum(real_y),
         "n_synthetic": len(synthetic),
         "n_synthetic_positive": sum(s["label"] for s in synthetic),
-        "features": "word TF-IDF(1-2) + char_wb TF-IDF(3-5) union",
-        "classifier": "LogisticRegression(class_weight=balanced, C=1.0)",
-        "threshold": 0.5,
+        "features": "word TF-IDF(1-2) + char_wb TF-IDF(2-5) union",
+        "classifier": "LogisticRegression(class_weight=balanced, solver=lbfgs)",
+        "threshold": 0.55,
         "model_path": os.path.basename(model_path),
         "model_bytes": os.path.getsize(model_path),
     }

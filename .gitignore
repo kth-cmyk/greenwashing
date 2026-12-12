@@ -28,7 +28,8 @@ greenwashing.db.*
 *.db-shm
 
 # ── 수집 원본 / 로그 / 임시 ──────────────────────────────
-data/
+data/*
+!data/company_aliases.json
 inbox/
 logs/
 portable_run_log.txt

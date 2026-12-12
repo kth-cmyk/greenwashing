@@ -510,18 +510,54 @@ def search():
     })
 
 
+_DB_READ_CACHE = {}
+_DB_READ_CACHE_LOCK = None
+
+
+def _db_fingerprint():
+    try:
+        st = os.stat(DB_PATH)
+        return (os.path.abspath(DB_PATH), st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+def _db_cached(key, loader):
+    """DB 파일(mtime, 크기)이 바뀌지 않는 동안 읽기 전용 통계·커버리지 응답을 캐시한다."""
+    import threading
+    global _DB_READ_CACHE_LOCK
+    if _DB_READ_CACHE_LOCK is None:
+        _DB_READ_CACHE_LOCK = threading.Lock()
+    fp = _db_fingerprint()
+    if fp is None:
+        return loader()
+    cache_key = (key, fp)
+    with _DB_READ_CACHE_LOCK:
+        if cache_key in _DB_READ_CACHE:
+            return _DB_READ_CACHE[cache_key]
+    value = loader()
+    with _DB_READ_CACHE_LOCK:
+        # DB가 갱신된 경우 이전 핑거프린트 항목 정리
+        for k in [k for k in _DB_READ_CACHE if k[0] == key and k[1] != fp]:
+            _DB_READ_CACHE.pop(k, None)
+        _DB_READ_CACHE[cache_key] = value
+    return value
+
+
 @app.route("/api/product-categories", methods=["GET"])
 def product_category_counts():
-    con = connect()
-    counts = {row[0]: row[1] for row in con.execute(
-        "SELECT category_group, COUNT(*) FROM products GROUP BY category_group")}
-    total = con.execute("SELECT COUNT(*) FROM products").fetchone()[0]
-    con.close()
-    items = [
-        {"key": key, "label": label, "count": counts.get(key, 0)}
-        for key, label in product_categories.GROUPS
-    ]
-    return jsonify({"total": total, "items": items})
+    def _load():
+        con = connect()
+        counts = {row[0]: row[1] for row in con.execute(
+            "SELECT category_group, COUNT(*) FROM products GROUP BY category_group")}
+        total = con.execute("SELECT COUNT(*) FROM products").fetchone()[0]
+        con.close()
+        items = [
+            {"key": key, "label": label, "count": counts.get(key, 0)}
+            for key, label in product_categories.GROUPS
+        ]
+        return {"total": total, "items": items}
+    return jsonify(_db_cached("product_categories", _load))
 
 
 @app.route("/api/products/<int:pid>", methods=["GET"])
@@ -637,43 +673,47 @@ def _cert_counts(con):
 
 @app.route("/api/stats", methods=["GET"])
 def stats():
-    con = connect()
-    out = {}
-    for t in ("products", "prices", "carbon", "merge_report"):
-        out[t] = con.execute("SELECT COUNT(*) FROM %s" % t).fetchone()[0]
-    out["certifications"], out["certification_rows"] = _cert_counts(con)
-    out["cancelled_certifications"] = con.execute(
-        "SELECT COUNT(*) FROM certifications WHERE is_current = 1 "
-        "AND (status = 'cancelled' "
-        "OR (cancel_date IS NOT NULL AND cancel_date <> ''))").fetchone()[0]
-    out["cancelled_products"] = con.execute(
-        "SELECT COUNT(DISTINCT product_id) FROM certifications WHERE is_current = 1 "
-        "AND (status = 'cancelled' "
-        "OR (cancel_date IS NOT NULL AND cancel_date <> ''))").fetchone()[0]
-    out["sources"] = _source_rows(con)
-    out["db_size_mb"] = round(os.path.getsize(DB_PATH) / 1024 / 1024, 1)
-    con.close()
-    return jsonify(out)
+    def _load():
+        con = connect()
+        out = {}
+        for t in ("products", "prices", "carbon", "merge_report"):
+            out[t] = con.execute("SELECT COUNT(*) FROM %s" % t).fetchone()[0]
+        out["certifications"], out["certification_rows"] = _cert_counts(con)
+        out["cancelled_certifications"] = con.execute(
+            "SELECT COUNT(*) FROM certifications WHERE is_current = 1 "
+            "AND (status = 'cancelled' "
+            "OR (cancel_date IS NOT NULL AND cancel_date <> ''))").fetchone()[0]
+        out["cancelled_products"] = con.execute(
+            "SELECT COUNT(DISTINCT product_id) FROM certifications WHERE is_current = 1 "
+            "AND (status = 'cancelled' "
+            "OR (cancel_date IS NOT NULL AND cancel_date <> ''))").fetchone()[0]
+        out["sources"] = _source_rows(con)
+        out["db_size_mb"] = round(os.path.getsize(DB_PATH) / 1024 / 1024, 1)
+        con.close()
+        return out
+    return jsonify(_db_cached("stats", _load))
 
 
 @app.route("/api/sources", methods=["GET"])
 def sources():
-    con = connect()
-    rows = _source_rows(con)
-    con.close()
-    groups = []
-    seen = {}
-    for row in rows:
-        group = row["source_group"] or "legacy"
-        if group not in seen:
-            seen[group] = {
-                "group": group,
-                "name": ingest.GROUPS.get(group, {}).get("name", group),
-                "items": [],
-            }
-            groups.append(seen[group])
-        seen[group]["items"].append(row)
-    return jsonify({"count": len(rows), "items": rows, "groups": groups})
+    def _load():
+        con = connect()
+        rows = _source_rows(con)
+        con.close()
+        groups = []
+        seen = {}
+        for row in rows:
+            group = row["source_group"] or "legacy"
+            if group not in seen:
+                seen[group] = {
+                    "group": group,
+                    "name": ingest.GROUPS.get(group, {}).get("name", group),
+                    "items": [],
+                }
+                groups.append(seen[group])
+            seen[group]["items"].append(row)
+        return {"count": len(rows), "items": rows, "groups": groups}
+    return jsonify(_db_cached("sources", _load))
 
 
 @app.route("/api/cancellations", methods=["GET"])
@@ -739,7 +779,7 @@ def certifications():
 
 @app.route("/api/coverage", methods=["GET"])
 def coverage():
-    return jsonify(coverage_data.coverage())
+    return jsonify(_db_cached("coverage", coverage_data.coverage))
 
 
 @app.route("/api/accuracy", methods=["GET"])

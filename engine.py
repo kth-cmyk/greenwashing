@@ -270,9 +270,9 @@ def extract_pdf(data, max_pages=MAX_PDF_PAGES, ocr_max_pages=MAX_OCR_PAGES,
 
 
 def _ocr_pdf_bytes(data, sample_pages, ocr_max_pages, dpi):
-    """PyMuPDF 렌더 + Tesseract OCR. 엔진/패키지 미설치 시 None.
+    """PyMuPDF 그레이스케일 스트리밍 렌더 + Tesseract 병렬 OCR. 엔진/패키지 미설치 시 None.
 
-    렌더링은 순차로 하고, Tesseract 실행만 ocr_workers()개까지 병렬로 돌린다.
+    30쪽을 한 번에 PNG로 쌓지 않고 워커가 1쪽씩 그레이스케일로 렌더링해 즉시 OCR 후 해제한다.
     결과 순서는 페이지 순서대로 유지한다. 작업 큐 자체는 1건만 처리한다.
     """
     try:
@@ -280,64 +280,70 @@ def _ocr_pdf_bytes(data, sample_pages, ocr_max_pages, dpi):
     except ImportError:
         return None
 
+    import threading
+
     # 프로젝트 tessdata/ 에 한글 학습 데이터가 있으면 우선 사용
     local_tessdata = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tessdata")
     job_id = job_control.current_job()
 
     doc = pymupdf.open(stream=data, filetype="pdf")
-    images = []
+    render_lock = threading.Lock()
     try:
         count = min(len(doc), ocr_max_pages, sample_pages or ocr_max_pages)
-        for i in range(count):
-            job_control.raise_if_cancelled(job_id)
-            pix = doc[i].get_pixmap(dpi=dpi)
-            images.append(pix.tobytes("png"))
-    finally:
-        doc.close()
+        if count <= 0:
+            return []
 
-    workers = ocr_workers()
-    if workers <= 1 or len(images) <= 1:
-        parts = []
-        for image in images:
+        def _render_and_ocr(page_idx):
             job_control.raise_if_cancelled(job_id)
+            with render_lock:
+                job_control.raise_if_cancelled(job_id)
+                pix = doc[page_idx].get_pixmap(dpi=dpi, colorspace=pymupdf.csGRAY)
+                image = pix.tobytes("png")
+            return ocr_runner.run(image, local_tessdata, 0.15, job_id)
+
+        workers = ocr_workers()
+        if workers <= 1 or count <= 1:
+            parts = []
+            for i in range(count):
+                job_control.raise_if_cancelled(job_id)
+                try:
+                    parts.append(_render_and_ocr(i))
+                except ocr_runner.OcrUnavailable:
+                    return None
+                except job_control.Cancelled:
+                    raise
+                except Exception:
+                    return None
+                job_control.raise_if_cancelled(job_id)
+            return parts
+
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="ocr") as executor:
+            futures = []
             try:
-                parts.append(ocr_runner.run(
-                    image, local_tessdata, job_id=job_id))
+                for i in range(count):
+                    job_control.raise_if_cancelled(job_id)
+                    futures.append(executor.submit(_render_and_ocr, i))
+                parts = []
+                for future in futures:
+                    parts.append(future.result())
             except ocr_runner.OcrUnavailable:
+                for future in futures:
+                    future.cancel()
                 return None
             except job_control.Cancelled:
+                for future in futures:
+                    future.cancel()
                 raise
             except Exception:
+                for future in futures:
+                    future.cancel()
                 return None
-            job_control.raise_if_cancelled(job_id)
+        job_control.raise_if_cancelled(job_id)
         return parts
-
-    from concurrent.futures import ThreadPoolExecutor
-
-    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="ocr") as executor:
-        futures = []
-        try:
-            for image in images:
-                job_control.raise_if_cancelled(job_id)
-                futures.append(executor.submit(
-                    ocr_runner.run, image, local_tessdata, 0.15, job_id))
-            parts = []
-            for future in futures:
-                parts.append(future.result())
-        except ocr_runner.OcrUnavailable:
-            for future in futures:
-                future.cancel()
-            return None
-        except job_control.Cancelled:
-            for future in futures:
-                future.cancel()
-            raise
-        except Exception:
-            for future in futures:
-                future.cancel()
-            return None
-    job_control.raise_if_cancelled(job_id)
-    return parts
+    finally:
+        doc.close()
 
 
 def extract_pdf_text(data, max_pages=MAX_PDF_PAGES):
@@ -362,14 +368,87 @@ def today():
 
 class DB:
     def __init__(self, path=DB_PATH):
+        self.db_path = path
         self.con = sqlite3.connect(path, timeout=60)
         self.con.row_factory = sqlite3.Row
+        self._company_index = None
+
+    def _get_company_index(self):
+        """DB 내 전체 업체명(원본 company + company_match)을 4가지 일반화 규칙용으로 색인한다."""
+        if self._company_index is not None:
+            return self._company_index
+        cache_key = None
+        if isinstance(self.db_path, str) and self.db_path != ":memory:":
+            try:
+                st = os.stat(self.db_path)
+                cache_key = (os.path.abspath(self.db_path), st.st_mtime_ns, st.st_size)
+                cached = _COMPANY_INDEX_CACHE.get(cache_key)
+                if cached is not None:
+                    self._company_index = cached
+                    return cached
+            except OSError:
+                cache_key = None
+        valid_cms = set()
+        long_cores = {}    # len >= 4 (또는 비범용 3자) 핵심어 -> set(company_match)
+        short_cores = {}   # 2자 또는 범용 3자 핵심어 (법인 표기 동반 시 매칭) -> set(company_match)
+        paren_en = {}      # 괄호 영문명 -> set(company_match)
+        cm_to_core = {}
+        try:
+            rows = self.con.execute(
+                "SELECT DISTINCT company, company_match FROM products "
+                "WHERE company_match IS NOT NULL AND company_match != ''"
+            ).fetchall()
+        except Exception:
+            rows = []
+
+        for row in rows:
+            comp = row[0] or ""
+            cm = clean(row[1] or "")
+            if not cm:
+                continue
+            valid_cms.add(cm)
+            core = _normalize_company_core(comp) or _normalize_company_core(cm)
+            if not core:
+                continue
+            cm_to_core[cm] = core
+            # 규칙 1: 법인 표기·공장명 제거 핵심어 색인 (산업 접미사 제거 어근 포함)
+            core_forms = [core]
+            for suf in ("공업", "산업", "기업", "건재", "건설", "소재"):
+                if core.endswith(suf) and len(core) - len(suf) >= 4:
+                    core_forms.append(core[:-len(suf)])
+            for cf in core_forms:
+                if cf in _GENERIC_SHORT_CORES:
+                    short_cores.setdefault(cf, set()).add(cm)
+                elif len(cf) >= 3:
+                    long_cores.setdefault(cf, set()).add(cm)
+                elif len(cf) >= 2:
+                    short_cores.setdefault(cf, set()).add(cm)
+            # 규칙 2: DB 괄호 영문명 자동 분리 색인 (예: 크나우프석고보드(KNAUF GYPSUM) -> KNAUF)
+            for en_tok in _extract_parenthetical_en(comp):
+                paren_en.setdefault(en_tok, set()).add(cm)
+
+        index = {
+            "valid_cms": valid_cms,
+            "long_cores": long_cores,
+            "short_cores": short_cores,
+            "paren_en": paren_en,
+            "cm_to_core": cm_to_core,
+        }
+        self._company_index = index
+        if cache_key is not None:
+            _COMPANY_INDEX_CACHE[cache_key] = index
+        return index
 
     def company_key(self, value):
         """법인 표기와 공장 접미사를 비교하기 위한 업체 키."""
+        core = _normalize_company_core(value)
+        if core and not core.startswith("주"):
+            return core
         key = clean(value)
-        if key.startswith("주"):
-            key = key[1:]
+        for prefix in ("주식회사", "유한회사", "주"):
+            if key.startswith(prefix) and len(key) > len(prefix) + 1:
+                key = key[len(prefix):]
+                break
         return key
 
     def same_company_family(self, left, right):
@@ -393,7 +472,24 @@ class DB:
             roots.append(key)
         return roots
 
-    def _candidate_score(self, product, flat, token):
+    def _g2b_hits(self, product, flat):
+        raw = product.get("g2b_ids")
+        if not raw:
+            return 0
+        try:
+            ids = json.loads(raw) if isinstance(raw, str) else raw
+        except Exception:
+            return 0
+        if not isinstance(ids, list):
+            return 0
+        hits = 0
+        for gid in ids:
+            s = str(gid).strip()
+            if len(s) == 8 and s.isdigit() and s in flat:
+                hits += 1
+        return hits
+
+    def _candidate_score(self, product, flat, token, company_ctx=None):
         """제품명, 업체명, 모델명을 함께 보고 일치도를 계산한다."""
         name_m = clean(product.get("name_match") or "")
         if not name_m:
@@ -413,7 +509,7 @@ class DB:
             return 0, [], False
 
         company_m = clean(product.get("company_match") or "")
-        if len(company_m) >= 2 and company_m in flat:
+        if _company_matches_flat(company_m, flat, company_ctx=company_ctx, company_raw=product.get("company")):
             score = min(1.0, score + 0.18)
             context = True
             reasons.append("업체명 일치")
@@ -428,6 +524,12 @@ class DB:
         if len(spec_m) >= 3 and spec_m in flat:
             score = min(1.0, score + 0.08)
             reasons.append("규격 일치")
+
+        g2b_hits = self._g2b_hits(product, flat)
+        if g2b_hits >= 2 or (g2b_hits >= 1 and "업체명 일치" in reasons):
+            score = min(1.0, score + 0.20)
+            context = True
+            reasons.append("나라장터 식별번호 일치")
 
         if name_len <= 3 and not context:
             score = min(score, 0.42)
@@ -522,9 +624,11 @@ class DB:
                 ("%" + t + "%",)).fetchall()
             collect(rows, token)
 
-        # 문서에 업체명이 그대로 있으면 그 업체 제품도 후보에 넣는다.
+        # 문서에 업체명(한글·법인표기·괄호영문·이니셜·사업자번호·수집 영문사전)이 있으면 후보에 넣는다.
         seeded_before = set(candidate_map)
-        for company_clean in _companies_in_text(self, flat):
+        company_ctx = _build_text_company_context(self, text)
+        doc_companies = company_ctx["doc_companies"]
+        for company_clean in doc_companies:
             rows = self.con.execute(
                 "SELECT * FROM products WHERE company_match = ? LIMIT 30",
                 (company_clean,)).fetchall()
@@ -537,21 +641,24 @@ class DB:
             product = entry["product"]
             company_clean = clean(product.get("company_match") or "")
             name_clean = clean(product.get("name_match") or "")
+            g2b_hits = self._g2b_hits(product, flat)
             best_score = 0
             best_reasons = []
             best_context = False
             best_query = ""
             def _score_token(tok):
                 t = clean(tok)
-                score, reasons, context = self._candidate_score(product, flat, t)
+                score, reasons, context = self._candidate_score(
+                    product, flat, t, company_ctx=company_ctx)
                 if score <= 0:
                     return 0, reasons, context
                 # 업체명 토큰만으로는 특정 제품을 확정하지 않는다. 제품명 전체가
-                # 문서에 있거나 모델명이 맞는 경우가 아니면 임계값 아래로 낮춘다.
+                # 문서에 있거나 모델명/나라장터 식별번호가 맞는 경우가 아니면 임계값 아래로 낮춘다.
                 token_is_company = bool(t) and (
                     t in company_clean or company_clean in t)
                 if (token_is_company and name_clean not in flat
-                        and "모델명 일치" not in reasons):
+                        and "모델명 일치" not in reasons
+                        and "나라장터 식별번호 일치" not in reasons):
                     score = min(score, threshold - 0.01)
                 return score, reasons, context
 
@@ -578,12 +685,19 @@ class DB:
                     best_context = context
                     best_query = tok
             if best_score > 0:
+                in_head = bool(
+                    name_clean and len(name_clean) >= 3
+                    and name_clean in flat[:1200])
+                freq = flat.count(name_clean) if len(name_clean) >= 3 else 0
                 scored.append({
                     "product": product, "query": best_query,
                     "match_score": best_score,
                     "reasons": best_reasons, "context": best_context,
                     "company_hit": "업체명 일치" in best_reasons,
                     "model_hit": "모델명 일치" in best_reasons,
+                    "g2b_hits": g2b_hits,
+                    "in_head": in_head,
+                    "freq": freq,
                 })
         if not scored:
             return None, None
@@ -592,13 +706,23 @@ class DB:
         scored.sort(key=lambda x: (
             bool((x["company_hit"] or x["model_hit"])
                  and x["match_score"] >= threshold),
+            x["g2b_hits"] > 0 and x["company_hit"],
             x["match_score"],
+            x["in_head"],
+            min(x["freq"], 20),
+            x["g2b_hits"],
             len(clean(x["product"].get("name_match") or "")),
             x["product"].get("n_sources") or 0,
         ), reverse=True)
+
+        doc_company_scored = [x for x in scored if x["company_hit"]]
+        candidate_source = (
+            doc_company_scored + [x for x in scored if not x["company_hit"]]
+            if doc_company_scored else scored
+        )
         candidates = []
         seen_ids = set()
-        for item in scored:
+        for item in candidate_source:
             pid = item["product"].get("id")
             if pid in seen_ids:
                 continue
@@ -616,6 +740,19 @@ class DB:
                 break
 
         top = scored[0]
+
+        # 문서에 DB 등록 업체명이 명시돼 있는데, 그 업체 후보가 임계값을 넘지 못했다고 해서
+        # 제품명 일부만 겹치는 타사 제품으로 자동 확정하지 않는다.
+        if (doc_company_scored and not top["company_hit"]
+                and not top["model_hit"] and top["match_score"] < 1.0):
+            own_top = doc_company_scored[0]
+            return None, {
+                "product": own_top["product"], "query": own_top["query"],
+                "match_score": round(own_top["match_score"], 3),
+                "ambiguous": False, "candidate_count": len(doc_company_scored),
+                "candidates": candidates,
+            }
+
         same_name = [
             x for x in scored
             if clean(x["product"].get("name_match") or "") == clean(top["product"].get("name_match") or "")
@@ -627,10 +764,35 @@ class DB:
                 "WHERE product_id = ? AND is_current = 1",
                 (item["product"]["id"],)).fetchone()[0]
         same_name.sort(key=lambda x: (
-            x["company_hit"], x["model_hit"], x["cert_count"],
+            x["company_hit"], x["model_hit"], x["g2b_hits"], x["cert_count"],
             x["product"].get("n_sources") or 0,
         ), reverse=True)
         top = same_name[0]
+
+        # 같은 업체의 부분 일치 후보 중 인증 정보가 비어 있는 조달행이 먼저 잡혔다면,
+        # 같은 업체에서 임계값을 넘고 인증 기록이 있는 후보를 우선한다.
+        if (top["company_hit"] and top["match_score"] >= threshold
+                and top["match_score"] < 0.99 and top.get("cert_count", 0) == 0):
+            same_company_valid = [
+                x for x in scored
+                if x["company_hit"]
+                and x["match_score"] >= max(threshold, top["match_score"] - 0.15)
+                and self.same_company_family(
+                    x["product"].get("company"), top["product"].get("company"))
+            ]
+            for item in same_company_valid:
+                if "cert_count" not in item:
+                    item["cert_count"] = self.con.execute(
+                        "SELECT COUNT(DISTINCT cert_key) FROM certifications "
+                        "WHERE product_id = ? AND is_current = 1",
+                        (item["product"]["id"],)).fetchone()[0]
+            certified_same = [x for x in same_company_valid if x["cert_count"] > 0]
+            if certified_same:
+                certified_same.sort(key=lambda x: (
+                    x["g2b_hits"], x["match_score"], x["cert_count"],
+                    x["product"].get("n_sources") or 0,
+                ), reverse=True)
+                top = certified_same[0]
 
         companies = self.company_roots([x["product"] for x in same_name])
         has_context = any(x["company_hit"] or x["model_hit"] for x in same_name)
@@ -937,23 +1099,350 @@ def _jamo_distance(a, b):
     return prev[-1]
 
 
-_COMPANY_MATCHES_CACHE = None
+_COMPANY_ALIASES_CACHE = None
+_COMPANY_INDEX_CACHE = {}
+
+_CORP_NOISE_RE = re.compile(
+    r"\(주\)|\(유\)|\(합\)|\(사\)|\(재\)|\(자\)|㈜|주식회사|유한회사|합자회사|합명회사|사단법인|재단법인"
+    r"|영농조합법인|농업회사법인|협동조합"
+)
+_TRAILING_FACTORY_RE = re.compile(
+    r"(?:\s+[가-힣0-9A-Za-z]{1,6}(?:제?\d?공장|사업소|지점|지사))$"
+)
+_EN_CORP_NOISE_RE = re.compile(
+    r"\b(?:co\.?,?\s*ltd\.?|inc\.?|corp\.?|corporation|company|limited|ltd\.?|llc|gmbh|"
+    r"group|holdings|korea|industries|industrial|manufacturing|construction|materials|building)\b",
+    re.I,
+)
+# 법인 표기가 붙은 짧은 업체명 추출 (예: (주)벽산, 주식회사 벽산, 벽산(주), ㈜동화)
+_CORP_MARKED_RE = re.compile(
+    r"(?:\(주\)|\(유\)|㈜|주식회사|유한회사)\s*([가-힣A-Za-z0-9&]{2,12})"
+    r"|([가-힣A-Za-z0-9&]{2,12})\s*(?:\(주\)|\(유\)|㈜|주식회사|유한회사)"
+)
+# 일반 카탈로그 문장에 흔히 나와 법인 표기 없이 단독 매칭하면 오탐을 내는 범용 어휘
+_GENERIC_SHORT_CORES = {
+    "그린", "에코", "공정", "나라", "강원", "혁신", "순환", "지원", "자연", "미래",
+    "중앙", "대한", "한국", "서울", "부산", "인천", "대구", "대전", "광주", "울산",
+    "경기", "현대", "태양", "우주", "하나", "우리", "제일", "최고", "나온", "광명",
+    "안전", "환경", "품질", "기술", "표준", "인증", "시공", "설계", "건축", "건설",
+    "단열", "방수", "방음", "내화", "불연", "난연", "흡음", "차음", "보온", "마감",
+    "외장", "내장", "바닥", "천장", "지붕", "창호", "유리", "철강", "목재", "석재",
+    "도료", "타일", "벽돌", "블록", "블럭", "배관", "조명", "전기", "설비", "화학",
+    "소재", "자재", "제품", "생산", "제조", "공급", "판매", "관리", "시험", "검사",
+    "평가", "코팅", "도장", "방화", "마루", "보드", "패널", "몰탈", "스틸", "테크",
+    "디자인", "코리아", "시스템", "솔루션", "에너지", "바이오", "글로벌",
+    "콘크리트", "시멘트", "페인트", "석고보드", "단열재", "방수재", "바닥재",
+    "케미칼", "글라스", "파이프", "실란트", "레미콘", "아스콘", "세라믹",
+    "친환경", "에코그린", "인테리어", "엔지니어링", "한국산업", "대한환경", "한국환경산업",
+}
+# 규칙 3: 영문 이니셜 -> 한글 발음 변환 (KCC->케이씨씨, L&C->엘앤씨, LX->엘엑스 등)
+_ALPHA_TO_KO = {
+    "A": "에이", "B": "비", "C": "씨", "D": "디", "E": "이", "F": "에프",
+    "G": "지", "H": "에이치", "I": "아이", "J": "제이", "K": "케이", "L": "엘",
+    "M": "엠", "N": "엔", "O": "오", "P": "피", "Q": "큐", "R": "알",
+    "S": "에스", "T": "티", "U": "유", "V": "브이", "W": "더블유", "X": "엑스",
+    "Y": "와이", "Z": "제트", "&": "앤",
+}
+# 건축자재 규격·인증·시험기관·물리단위 약어는 이니셜 업체명 변환에서 제외
+_TECH_ABBR_EXCLUDE = {
+    "KS", "KC", "HB", "GR", "CE", "UL", "EN", "EU", "US", "KR", "JP", "CN", "NO", "ID",
+    "PE", "PP", "PC", "PS", "PU", "UV", "IR", "AC", "DC", "PH", "CO", "SO", "PM", "SI",
+    "WB", "SB", "RH", "VA", "PF", "NM", "UM", "GW", "FM", "MM", "CM", "KM", "KG", "MG",
+    "ML", "KW", "MW", "HZ", "DB", "OK", "VS", "EX", "ET",
+    "ISO", "VOC", "EPD", "PVC", "EPS", "XPS", "LED", "PDF", "URL", "WWW", "COM", "NET",
+    "ORG", "LTD", "INC", "CEO", "FAX", "TEL", "KSF", "KSM", "KSL", "KSD", "KSC", "KSB",
+    "KSA", "CRC", "MDF", "HDF", "OSB", "FRP", "GRP", "ABS", "TPO", "SBR", "NBR", "EVA",
+    "PLA", "PET", "HDPE", "LDPE", "PMMA", "PTFE", "EPDM", "ASTM", "OSHA", "MSDS", "SDS",
+    "GHS", "ROHS", "LEED", "TVOC", "HCHO", "MPA", "KPA", "GPA", "KGF", "KGM", "LPM",
+    "CMH", "CFM", "BTU", "KWH", "MWH", "PPM", "PPB", "EST", "EMK", "RPM", "MAX", "MIN",
+    "AVG", "STD", "REF", "CAT", "TYPE", "DIN", "JIS", "CAS", "FSC", "PEFC", "NSF", "SGS",
+    "TUV", "FITI", "KTR", "KCL", "KTL", "KTC", "KICT", "KEITI", "KOTITI", "KATRI",
+    "NFPA", "ANSI", "BSI", "CEN", "ASHRAE",
+}
 
 
-def _companies_in_text(db, flat):
-    """본문에 그대로 등장하는 DB 업체명(company_match) 목록."""
-    global _COMPANY_MATCHES_CACHE
-    if _COMPANY_MATCHES_CACHE is None:
-        try:
-            rows = db.con.execute(
-                "SELECT DISTINCT company_match FROM products").fetchall()
-            _COMPANY_MATCHES_CACHE = [
-                r[0] for r in rows if r[0] and len(r[0]) >= 4]
-        except Exception:
-            return []
-    found = [c for c in _COMPANY_MATCHES_CACHE if c in flat]
-    found.sort(key=len, reverse=True)
-    return found[:5]
+def _normalize_company_core(company):
+    """규칙 1: 법인 표기((주), 주식회사 등)와 공장 접미사·괄호 영문을 제거한 순수 업체명."""
+    s = str(company or "").strip()
+    if not s:
+        return ""
+    s = re.sub(r"/[^/]*(?:공장|사업소|지점|지사).*$", "", s)
+    s = re.sub(r"\([^)]*(?:공장|사업소|지점|지사)[^)]*\)", "", s)
+    s = _TRAILING_FACTORY_RE.sub("", s)
+    s = _CORP_NOISE_RE.sub("", s)
+    s = re.sub(r"\([^)]*\)", "", s)
+    s = re.sub(r"/.*$", "", s)
+    return clean(s)
+
+
+def _extract_parenthetical_en(company):
+    """규칙 2: DB 업체명의 괄호 안 영문 표기를 분리한다 (예: (KNAUF GYPSUM CO., LTD.) -> KNAUF)."""
+    aliases = set()
+    for grp in re.findall(r"\(([^)]+)\)", str(company or "")):
+        if not re.search(r"[A-Za-z]{2,}", grp):
+            continue
+        stripped = _EN_CORP_NOISE_RE.sub("", grp)
+        for cand in (re.sub(r"[^A-Za-z0-9]", "", stripped).upper(),
+                     re.sub(r"[^A-Za-z0-9]", "", grp).upper()):
+            if 3 <= len(cand) <= 28 and re.search(r"[A-Z]{2,}", cand):
+                aliases.add(cand)
+        words = [w.upper() for w in re.findall(r"[A-Za-z]{4,}", stripped)]
+        if words:
+            aliases.add(words[0])
+    return aliases
+
+
+def _alpha_initials_to_ko(text):
+    """규칙 3: 문서의 영문 약어(KCC, L&C, LX하우시스 등)를 한글 발음으로 확장한다."""
+    s = str(text or "")
+    # 3~5자 대문자 이니셜 (KCC, KNC, RMC 등) 또는 '&' 포함 약어 (L&C, E&C 등)
+    def repl_long(match):
+        tok = match.group(0).upper()
+        plain = tok.replace("&", "")
+        if plain in _TECH_ABBR_EXCLUDE or tok in ("R&D", "Q&A", "A&S"):
+            return tok
+        letters = [ch for ch in tok if ch in _ALPHA_TO_KO]
+        if 3 <= len(letters) <= 5:
+            return "".join(_ALPHA_TO_KO[ch] for ch in letters)
+        return tok
+
+    out = re.sub(
+        r"(?<![A-Za-z])(?:[A-Z]&[A-Z](?:&?[A-Z]){0,2}|[A-Z]{3,5})(?![A-Za-z])",
+        repl_long, s)
+
+    # 2자 대문자 이니셜은 한글과 바로 인접한 경우(LX하우시스, LG하우시스, 한솔DS 등)만 변환
+    def repl_two_before(match):
+        tok = match.group(1).upper()
+        if tok in _TECH_ABBR_EXCLUDE:
+            return match.group(0)
+        return "".join(_ALPHA_TO_KO[ch] for ch in tok) + match.group(2)
+
+    def repl_two_after(match):
+        tok = match.group(2).upper()
+        if tok in _TECH_ABBR_EXCLUDE:
+            return match.group(0)
+        return match.group(1) + "".join(_ALPHA_TO_KO[ch] for ch in tok)
+
+    out = re.sub(r"(?<![A-Za-z])([A-Z]{2})\s*([가-힣]{2,})", repl_two_before, out)
+    out = re.sub(r"([가-힣]{2,})\s*([A-Z]{2})(?![A-Za-z])", repl_two_after, out)
+    return out
+
+
+def _load_company_aliases():
+    """규칙 4: data/company_aliases.json (수집 영문 표기명·도메인·사업자번호 사전)을 로드한다."""
+    global _COMPANY_ALIASES_CACHE
+    if _COMPANY_ALIASES_CACHE is not None:
+        return _COMPANY_ALIASES_CACHE
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "company_aliases.json")
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        _COMPANY_ALIASES_CACHE = {
+            "alias_to_cm": data.get("alias_to_company_match", {}),
+            "bno_to_cm": data.get("business_no_to_company_match", {}),
+        }
+    except Exception:
+        _COMPANY_ALIASES_CACHE = {"alias_to_cm": {}, "bno_to_cm": {}}
+    return _COMPANY_ALIASES_CACHE
+
+
+def _extract_en_lookup_tokens(text):
+    """문서에서 영문 토큰·도메인·연속 2단어 영문 조합을 추출해 사전 조회용 집합을 만든다."""
+    tokens = set()
+    s = str(text or "")
+    # URL / 이메일 도메인 (www.byucksan.com -> BYUCKSAN, info@kccworld.co.kr -> KCCWORLD)
+    for dom in re.findall(r"(?:https?://|www\.|@)([a-z0-9-]+)\.", s, re.I):
+        d = re.sub(r"[^a-z0-9]", "", dom).upper()
+        if len(d) >= 4:
+            tokens.add(d)
+    # 영문 단어 및 연속 2단어 조합 (HYUNDAI L&C -> HYUNDAILNC / HYUNDAILC, HANSOL HOMEDECO -> HANSOLHOMEDECO)
+    raw_words = re.findall(r"[A-Za-z][A-Za-z0-9&\-]{1,}", s)
+    norm_words = []
+    for w in raw_words:
+        w_up = w.upper()
+        w_amp = re.sub(r"[^A-Z0-9]", "", w_up.replace("&", "N"))
+        w_noamp = re.sub(r"[^A-Z0-9]", "", w_up)
+        for cand in (w_amp, w_noamp):
+            if len(cand) >= 3:
+                tokens.add(cand)
+        norm_words.append((w_amp, w_noamp))
+    for i in range(len(norm_words) - 1):
+        a1, a2 = norm_words[i]
+        b1, b2 = norm_words[i + 1]
+        for pair in (a1 + b1, a2 + b2, a1 + b2, a2 + b1):
+            if 5 <= len(pair) <= 28:
+                tokens.add(pair)
+    return tokens
+
+
+def _extract_business_nos(text):
+    """문서에서 사업자등록번호(XXX-XX-XXXXX 또는 '사업자' 인근 10자리)를 추출한다."""
+    s = str(text or "")
+    nos = set()
+    for m in re.finditer(r"(?<!\d)(\d{3})-(\d{2})-(\d{5})(?!\d)", s):
+        nos.add(m.group(1) + m.group(2) + m.group(3))
+    for m in re.finditer(r"사업자(?:등록)?번호[^0-9]{0,12}(\d{3})[\s\-]?(\d{2})[\s\-]?(\d{5})(?!\d)", s):
+        nos.add(m.group(1) + m.group(2) + m.group(3))
+    return nos
+
+
+def _build_text_company_context(db, text):
+    """4가지 일반화 규칙으로 문서 내 DB 등록 업체를 한 번에 식별한다."""
+    raw = str(text or "")
+    flat = clean(raw)
+    expanded = _alpha_initials_to_ko(raw)
+    flat_expanded = clean(expanded)
+    idx = db._get_company_index()
+    valid_cms = idx["valid_cms"]
+    cm_to_core = idx["cm_to_core"]
+
+    # cm -> (최고 신뢰도 티어, 등장 횟수)
+    # 티어: 4=사업자번호/법인표기동반/도메인/정확일치, 3=괄호영문·수집영문사전, 2=5자+핵심어·이니셜확장, 1=3~4자단독핵심어
+    hit_meta = {}
+
+    def _add(cms, tier, count=1):
+        for cm in cms:
+            if cm not in valid_cms:
+                continue
+            prev_t, prev_c = hit_meta.get(cm, (0, 0))
+            hit_meta[cm] = (max(prev_t, tier), prev_c + count)
+
+    # 0) DB company_match 직접 일치 (법인 표기가 이미 붙은 5자 이상 또는 비범용 4자)
+    for cm in valid_cms:
+        if len(cm) < 4:
+            continue
+        core_of_cm = cm_to_core.get(cm, "")
+        if core_of_cm in _GENERIC_SHORT_CORES and cm == core_of_cm:
+            continue
+        if cm in flat or cm in flat_expanded:
+            cnt = flat.count(cm) + flat_expanded.count(cm)
+            _add((cm,), 4 if len(cm) >= 5 else 2, max(1, cnt))
+
+    # 규칙 1 + 규칙 3: 법인·공장 제거 핵심어 (영문 이니셜 한글 발음 확장 본문 포함)
+    for core, cms in idx["long_cores"].items():
+        if core not in flat and core not in flat_expanded:
+            continue
+        if len(core) <= 4:
+            # 3~4자 핵심어는 '한국산업표준', '대한 환경' 같은 우연한 결합 오탐 방지를 위해
+            # 원문/확장문에서 한글 단어 경계(조사 허용)로 등장한 경우만 인정한다.
+            pat = r"(?<![가-힣])" + re.escape(core) + r"(?=(?:은|는|이|가|의|을|를|와|과|에서|로|㈜|\(주\)|주식회사)?(?![가-힣]))"
+            hits_raw = len(re.findall(pat, raw))
+            hits_exp = len(re.findall(pat, expanded))
+            cnt = max(hits_raw, hits_exp)
+            if cnt == 0:
+                continue
+            tier = 2 if (hits_exp > hits_raw or len(core) == 4) else 1
+            _add(cms, tier, cnt)
+        else:
+            cnt = max(flat.count(core), flat_expanded.count(core))
+            _add(cms, 2, max(1, cnt))
+
+    # 규칙 1 (짧은 2자·범용 어휘 포함): 법인 표기((주)/주식회사/㈜)와 함께 등장한 경우 최상위 신뢰도로 인정
+    for m in _CORP_MARKED_RE.finditer(raw):
+        name = clean(m.group(1) or m.group(2) or "")
+        if not name:
+            continue
+        if name in idx["short_cores"]:
+            _add(idx["short_cores"][name], 4, 2)
+        if name in idx["long_cores"]:
+            _add(idx["long_cores"][name], 4, 2)
+
+    # 규칙 2 + 규칙 4: 영문 토큰·도메인·2단어 조합 (DB 괄호 영문 + 수집 영문 표기 사전)
+    en_tokens = _extract_en_lookup_tokens(raw)
+    url_domains = {
+        re.sub(r"[^a-z0-9]", "", d).upper()
+        for d in re.findall(r"(?:https?://|www\.|@)([a-z0-9-]+)\.", raw, re.I)
+        if len(re.sub(r"[^a-z0-9]", "", d)) >= 4
+    }
+    aliases = _load_company_aliases()
+    alias_to_cm = aliases["alias_to_cm"]
+    for tok in en_tokens:
+        is_dom = tok in url_domains
+        if tok in idx["paren_en"]:
+            _add(idx["paren_en"][tok], 4 if is_dom else 3, 2)
+        if tok in alias_to_cm:
+            _add(alias_to_cm[tok], 4 if is_dom else 3, 2 if is_dom else 1)
+
+    # 규칙 4: 사업자등록번호 직접 매칭 (최상위 신뢰도)
+    bno_to_cm = aliases["bno_to_cm"]
+    for bno in _extract_business_nos(raw):
+        if bno in bno_to_cm:
+            _add(bno_to_cm[bno], 4, 3)
+
+    # 업체 계열별로 묶어 신뢰도(tier) -> 등장 빈도 -> 핵심어 길이 내림차순 정렬
+    fam_groups = {}
+    for cm, (tier, cnt) in hit_meta.items():
+        fam = cm_to_core.get(cm, _normalize_company_core(cm)) or cm
+        entry = fam_groups.setdefault(fam, {"tier": 0, "cnt": 0, "cms": []})
+        if tier > entry["tier"]:
+            entry["tier"] = tier
+        entry["cnt"] += cnt
+        entry["cms"].append(cm)
+
+    ranked_fams = sorted(
+        fam_groups.items(),
+        key=lambda kv: (kv[1]["tier"], min(kv[1]["cnt"], 50), len(kv[0])),
+        reverse=True,
+    )
+
+    limited = []
+    for _fam, info in ranked_fams[:6]:
+        # 각 계열 내에서는 본사/주 법인명(공장 미포함)을 우선 배치
+        info["cms"].sort(key=lambda c: (1 if "공장" in c else 0, len(c)))
+        for cm in info["cms"]:
+            limited.append(cm)
+            if len(limited) >= 30:
+                break
+        if len(limited) >= 30:
+            break
+
+    doc_cores = {cm_to_core.get(cm, _normalize_company_core(cm)) for cm in limited}
+    doc_cores.discard("")
+    return {
+        "raw": raw,
+        "flat": flat,
+        "expanded": expanded,
+        "flat_expanded": flat_expanded,
+        "doc_companies": limited,
+        "doc_company_set": set(limited),
+        "doc_company_cores": doc_cores,
+    }
+
+
+def _company_matches_flat(company_m, flat, company_ctx=None, company_raw=None):
+    """DB의 company_match가 본문에 직접 또는 4가지 일반화 규칙으로 등장하는지 확인한다."""
+    if not company_m or not flat:
+        return False
+    if len(company_m) >= 3 and company_m in flat:
+        return True
+    core = _normalize_company_core(company_raw) if company_raw else _normalize_company_core(company_m)
+    if company_ctx is not None:
+        if company_m in company_ctx["doc_company_set"]:
+            return True
+        if core and core in company_ctx["doc_company_cores"]:
+            return True
+        flat_exp = company_ctx["flat_expanded"]
+        if len(company_m) >= 3 and company_m in flat_exp:
+            if not (core in _GENERIC_SHORT_CORES and company_m == core):
+                return True
+        if core and core not in _GENERIC_SHORT_CORES:
+            if len(core) >= 5 and (core in flat or core in flat_exp):
+                return True
+            # 2~4자 비범용 업체명은 원문/확장문의 한글 단어 경계로만 인정 (예: "벽산 아이소핑크", "동화기업 제품")
+            if 2 <= len(core) <= 4:
+                pat = r"(?<![가-힣])" + re.escape(core) + r"(?=(?:은|는|이|가|의|을|를|와|과|에서|로|㈜|\(주\)|주식회사)?(?![가-힣]))"
+                if re.search(pat, company_ctx["raw"]) or re.search(pat, company_ctx["expanded"]):
+                    return True
+        return False
+    # company_ctx 없이 단독 호출된 경우의 하위 호환 경로
+    if core and len(core) >= 4 and core in flat:
+        return True
+    return False
+
+
+def _companies_in_text(db, text):
+    """본문에 등장하는 DB 업체명(company_match) 목록 (4가지 일반화 규칙 적용)."""
+    return _build_text_company_context(db, text)["doc_companies"]
 
 
 def _company_cores(db):
@@ -1073,11 +1562,13 @@ def _grade_from_counts(confirm, caution, warning, unknown):
     return "판정 불가"
 
 
-def _identify_page_product(page_text, candidates, db):
+def _identify_page_product(page_text, candidates, db, company_ctx=None):
     """한 쪽의 텍스트로 제품을 식별한다. 확실하지 않으면 None (이전 제품 유지)."""
     flat = clean(page_text)
     if not flat:
         return None
+    if company_ctx is None:
+        company_ctx = _build_text_company_context(db, page_text)
     tokens = sorted(set(re.findall(r"[가-힣A-Za-z0-9]{2,}", page_text)),
                     key=_token_priority)[:60]
     scored = []
@@ -1091,7 +1582,8 @@ def _identify_page_product(page_text, candidates, db):
         best_reasons = []
         for tok in relevant:
             t = clean(tok)
-            score, reasons, _ctx = db._candidate_score(product, flat, t)
+            score, reasons, _ctx = db._candidate_score(
+                product, flat, t, company_ctx=company_ctx)
             if score <= 0:
                 continue
             token_is_company = bool(t) and (
@@ -1130,7 +1622,8 @@ def _identify_page_product(page_text, candidates, db):
 def _verify_multi(text, page_texts, db, as_of, language):
     """쪽별 제품을 추적해 제품 그룹마다 판정한다. 식별 제품이 2개 미만이면 None."""
     flat = clean(text)
-    companies = _companies_in_text(db, flat)
+    doc_company_ctx = _build_text_company_context(db, text)
+    companies = doc_company_ctx["doc_companies"]
     if not companies:
         return None
     placeholders = ",".join("?" for _ in companies)
@@ -1157,24 +1650,34 @@ def _verify_multi(text, page_texts, db, as_of, language):
     page_product = []
     current = None
     for page_text in page_texts:
-        pid = _identify_page_product(page_text, candidates, db)
+        pid = _identify_page_product(page_text, candidates, db, company_ctx=doc_company_ctx)
         if pid is not None:
             current = pid
         page_product.append(current)
-    identified = {pid for pid in page_product if pid is not None}
+    by_id = {p["id"]: p for p in candidates}
+
+    def _group_key(pid):
+        if pid is None:
+            return None
+        prod = by_id.get(pid)
+        if not prod:
+            return pid
+        return (db.company_key(prod.get("company_match")), clean(prod.get("name_match") or ""))
+
+    identified = {_group_key(pid) for pid in page_product if pid is not None}
     if len(identified) < 2:
         return None
 
-    by_id = {p["id"]: p for p in candidates}
     groups = []
     group_by_key = {}
     for index, pid in enumerate(page_product):
-        if pid not in group_by_key:
+        gkey = _group_key(pid)
+        if gkey not in group_by_key:
             group = {"product_id": pid, "pages": [], "texts": []}
-            group_by_key[pid] = group
+            group_by_key[gkey] = group
             groups.append(group)
-        group_by_key[pid]["pages"].append(index + 1)
-        group_by_key[pid]["texts"].append(page_texts[index])
+        group_by_key[gkey]["pages"].append(index + 1)
+        group_by_key[gkey]["texts"].append(page_texts[index])
 
     products_out = []
     all_claims = []

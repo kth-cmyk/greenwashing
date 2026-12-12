@@ -571,4 +571,16 @@
     onMediaChange(mobileQuery, syncFilterVisibility);
     syncFilterVisibility();
   }
+
+  /* 텍스트 입력 카드 1클릭 체험 예시 버튼 */
+  var verifyTextarea = document.getElementById('verifyTextarea');
+  var sampleButtons = document.querySelectorAll('.sample-btn[data-sample]');
+  if (verifyTextarea && sampleButtons.length) {
+    for (var sIdx = 0; sIdx < sampleButtons.length; sIdx += 1) {
+      sampleButtons[sIdx].addEventListener('click', function () {
+        verifyTextarea.value = this.getAttribute('data-sample') || '';
+        verifyTextarea.focus();
+      });
+    }
+  }
 })();

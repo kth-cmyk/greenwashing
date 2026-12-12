@@ -25,7 +25,9 @@ import java.util.UUID;
 public class PythonApiService {
 
     private final String baseUrl;
-    private final HttpClient http = HttpClient.newHttpClient();
+    private final HttpClient http = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(5))
+            .build();
     private final ObjectMapper mapper = new ObjectMapper();
 
     public PythonApiService(@Value("${python.api.url:http://localhost:5000}") String baseUrl) {
@@ -115,6 +117,7 @@ public class PythonApiService {
         String encoded = URLEncoder.encode(jobId == null ? "" : jobId, StandardCharsets.UTF_8);
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(baseUrl + "/api/jobs/" + encoded))
+                .timeout(Duration.ofSeconds(10))
                 .GET().build();
         HttpResponse<String> res = http.send(request, HttpResponse.BodyHandlers.ofString());
         return readResponse(res, "작업 상태");
@@ -256,6 +259,7 @@ public class PythonApiService {
         try {
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(baseUrl + "/api/stats"))
+                    .timeout(Duration.ofSeconds(15))
                     .GET().build();
             HttpResponse<String> res = http.send(request, HttpResponse.BodyHandlers.ofString());
             Map<String, Object> m = readResponse(res, "통계");
@@ -333,6 +337,7 @@ public class PythonApiService {
         try {
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(url))
+                    .timeout(Duration.ofSeconds(15))
                     .GET().build();
             HttpResponse<String> res = http.send(request, HttpResponse.BodyHandlers.ofString());
             return readResponse(res, action);
@@ -363,6 +368,7 @@ public class PythonApiService {
         try {
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(baseUrl + "/api/health"))
+                    .timeout(Duration.ofSeconds(5))
                     .GET().build();
             HttpResponse<String> res = http.send(request, HttpResponse.BodyHandlers.ofString());
             return res.body() != null && res.body().contains("\"ok\"");

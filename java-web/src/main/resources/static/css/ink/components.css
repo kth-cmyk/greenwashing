@@ -2281,3 +2281,51 @@ a { color: inherit; }
   color: var(--ink-900);
   font: inherit;
 }
+
+.sample-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-bottom: 12px;
+}
+.sample-presets__label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-500);
+}
+.sample-btn {
+  padding: 5px 10px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 999px;
+  background: var(--paper-tint);
+  color: var(--ink-800);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease);
+}
+.sample-btn:hover {
+  background: var(--forest-100);
+  border-color: var(--forest-600);
+  color: var(--forest-900);
+}
+
+.rejudge-box {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--rule-strong);
+}
+.rejudge-box__summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--forest-700);
+  cursor: pointer;
+  user-select: none;
+}
+.rejudge-box__summary:hover { color: var(--forest-900); }
+.rejudge-box__body { margin-top: 8px; }

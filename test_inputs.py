@@ -496,6 +496,89 @@ class PartialCandidateTest(unittest.TestCase):
         ids = {g["product"]["id"] for g in result["products"] if g["product"]}
         self.assertEqual(ids, {row1[0], row2[0]})
 
+    @unittest.skipUnless(
+        os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "greenwashing.db")),
+        "greenwashing.db 없음")
+    def test_doc_company_blocks_rival_partial_match(self):
+        db = engine.DB()
+        result = engine.verify_text(
+            "(주)천보콘크리트 보차도용 콘크리트 인터로킹블록 인조화강블록 친환경 제품입니다.",
+            db=db)
+        if result["product"]["found"]:
+            self.assertIn("천보콘크리트", result["product"]["company"] or "")
+        else:
+            self.assertTrue(result["product"]["candidates"])
+            self.assertIn("천보콘크리트", result["product"]["candidates"][0]["company"] or "")
+
+    @unittest.skipUnless(
+        os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "greenwashing.db")),
+        "greenwashing.db 없음")
+    def test_g2b_id_prefers_certified_product(self):
+        db = engine.DB()
+        result = engine.verify_text(
+            "(주)토암콘크리트 철근 콘크리트 벤치플룸 용배수로관 환경수로관 "
+            "나라장터 물품식별번호 23359548 23877205 친환경 콘크리트 제품입니다.",
+            db=db)
+        self.assertTrue(result["product"]["found"])
+        self.assertIn("토암콘크리트", result["product"]["company"] or "")
+        self.assertTrue(result["certs"])
+        self.assertEqual(result["summary"]["등급"], "정상")
+
+    @unittest.skipUnless(
+        os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "greenwashing.db")),
+        "greenwashing.db 없음")
+    def test_short_and_english_company_alias_matching(self):
+        db = engine.DB()
+        res_byucksan = engine.verify_text(
+            "벽산 아이소핑크 단열재 카탈로그. 아이소핑크는 HB마크 인증 제품입니다. "
+            "타사 그라스울 보온판(24K) 비교표 참고.",
+            db=db)
+        self.assertTrue(res_byucksan["product"]["found"])
+        self.assertEqual(res_byucksan["product"]["name"], "아이소핑크")
+        self.assertIn("벽산", res_byucksan["product"]["company"] or "")
+
+        res_kcc = engine.verify_text(
+            "KCC BUILDING MATERIALS 석고보드 종합 카탈로그. "
+            "비교표: 경량기포 콘크리트블록 대비 시공성 우수. 친환경 자재입니다.",
+            db=db)
+        self.assertTrue(res_kcc["product"]["found"])
+        self.assertIn("케이씨씨", res_kcc["product"]["company"] or "")
+
+    @unittest.skipUnless(
+        os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "greenwashing.db")),
+        "greenwashing.db 없음")
+    def test_generalized_company_rules_1_to_4(self):
+        db = engine.DB()
+        # 규칙 1: 법인 표기·공장명 제거 + 짧은 2자 일반명사 오탐 방지
+        self.assertEqual(engine._normalize_company_core("(주)벽산 영동공장"), "벽산")
+        self.assertEqual(engine._normalize_company_core("현대제철(주)/당진공장"), "현대제철")
+        self.assertIn("주벽산", engine._companies_in_text(db, "주식회사 벽산 단열재 카탈로그"))
+        generic_hits = engine._companies_in_text(
+            db, "혁신적인 자원순환 기술지원으로 친환경 건축 자재를 공급합니다.")
+        self.assertEqual(generic_hits, [])
+
+        # 규칙 2: DB 괄호 영문명 자동 분리
+        knauf_hits = engine._companies_in_text(db, "KNAUF GYPSUM drywall catalog")
+        self.assertTrue(any("크나우프" in c for c in knauf_hits))
+
+        # 규칙 3: 영문 이니셜 -> 한글 발음 자동 변환 (기술/인증 약어 제외)
+        lnc_hits = engine._companies_in_text(db, "현대 L&C 골드타일 노블 카탈로그")
+        self.assertTrue(any("현대엘앤씨" in c for c in lnc_hits))
+        lx_hits = engine._companies_in_text(db, "LX 하우시스 지인 바닥재 카탈로그")
+        self.assertTrue(any("엘엑스하우시스" in c for c in lx_hits))
+        kc_hits = engine._companies_in_text(db, "KC인증 KS F 3504 HB마크 친환경 자재")
+        self.assertFalse(any(c == "케이씨주" for c in kc_hits))
+
+        # 규칙 4: 사업자등록번호 + 수집 영문/도메인 사전 매칭
+        bno_hits = engine._companies_in_text(db, "환경표지 인증서 사업자등록번호: 113-81-52458")
+        self.assertTrue(any("다우실란트" in c for c in bno_hits))
+        dom_hits = engine._companies_in_text(db, "Contact: https://www.dongwha.com/kr")
+        self.assertTrue(any("동화기업" in c for c in dom_hits))
+        noroo_hits = engine._companies_in_text(db, "NOROO PAINT ECO CATALOG")
+        self.assertTrue(any("노루페인트" in c for c in noroo_hits))
+        samhwa_hits = engine._companies_in_text(db, "SAMHWA PAINT eco architectural coating")
+        self.assertTrue(any("삼화페인트" in c for c in samhwa_hits))
+
 
 class JobRejudgeApiTest(unittest.TestCase):
     @unittest.skipUnless(

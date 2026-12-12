@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="theme-color" content="#07301F">
     <title>그린워싱 위험 신호 검증 시스템</title>
-    <link rel="stylesheet" th:href="@{/css/ink/tokens.css(v='20261212h')}">
-    <link rel="stylesheet" th:href="@{/css/ink/components.css(v='20261212h')}">
+    <link rel="stylesheet" th:href="@{/css/ink/tokens.css(v='20261213a')}">
+    <link rel="stylesheet" th:href="@{/css/ink/components.css(v='20261213a')}">
 </head>
 <body>
 
@@ -98,7 +98,7 @@
 
                 <div class="form-actions">
                     <button type="submit" class="btn">검증 시작</button>
-                    <span class="hint">Python 엔진 → Java 웹앱</span>
+                    <span class="hint">PDF · 문서 · 이미지 자동 분석</span>
                 </div>
                 <p class="footnote" style="margin-top:12px">
                     원본 파일은 검증 후 즉시 삭제되며, 처리되지 않은 파일은 최대 12시간 후 자동 삭제됩니다. 분석 자료와 보고서도 최대 12시간 후 자동 삭제됩니다.
@@ -114,9 +114,21 @@
                     <span class="hint">붙여넣기</span>
                 </div>
 
+                <div class="sample-presets" aria-label="체험 예시 문구">
+                    <span class="sample-presets__label">1클릭 체험</span>
+                    <button type="button" class="sample-btn"
+                            data-sample="SJL-N1060 친환경 아크릴 에멀션 도료. VOCs를 획기적으로 줄였으며 인체에 무해하고 새집증후군을 완벽히 차단합니다. 환경표지 인증(21294) 보유. 자연과 사람을 생각하는 쾌적한 친환경 생활공간을 완성합니다.">
+                        인증취소·과장 예시
+                    </button>
+                    <button type="button" class="sample-btn"
+                            data-sample="(주)벽산 아이소핑크 단열재 카탈로그. 아이소핑크는 HB마크(HB2273G19-01) 및 GR 인증을 받은 건축용 단열재입니다.">
+                        정상 인증 예시
+                    </button>
+                </div>
+
                 <label class="field">
                     <span class="field__label">검증할 문구</span>
-                    <textarea name="text" rows="6" required
+                    <textarea id="verifyTextarea" name="text" rows="6" required
                               placeholder="예) 친환경 올인원 페인트. VOCs를 획기적으로 줄였으며 라돈 차단이 확인되었습니다. 환경표지 인증 보유."></textarea>
                 </label>
 
@@ -536,6 +548,6 @@
 </div>
 
 <script th:src="@{/js/pdf.min.js}"></script>
-<script th:src="@{/js/ink.js(v='20261212d')}"></script>
+<script th:src="@{/js/ink.js(v='20261213a')}"></script>
 </body>
 </html>

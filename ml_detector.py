@@ -7,14 +7,50 @@
 검증 본 흐름이 깨지지 않도록 빈 결과를 돌려준다.
 """
 import os
+import re
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 MODEL_PATH = os.path.join(BASE, "ml_model.joblib")
-DEFAULT_THRESHOLD = 0.5
+DEFAULT_THRESHOLD = 0.55
 
 EMOTIVE = ["지구", "환경", "미래", "자연", "내추럴", "네이처", "그린", "에코", "깨끗",
-           "건강", "쾌적", "지속가능", "친환경", "천연", "아이", "생명", "푸른", "맑은",
+           "건강", "쾌적", "지속가능", "친환경", "천연", "생명", "푸른", "맑은",
            "숨쉬", "치유", "회복", "순수", "유기농", "온난화", "탄소"]
+
+# '아이'는 아이큐브·아이소핑크·아이디어 등과 겹치므로 어린이 문맥만 따로 확인한다.
+_CHILD_WORD_RE = re.compile(r"(?:우리\s*)?아이(?:들|를|의|가|와|에게)|어린이")
+
+# 친환경이 아닌 일반 공정·작업·시설 문맥의 '환경'과 화재 안전 문맥의 '생명'은 제외한다.
+_NON_ECO_CONTEXT_RE = re.compile(
+    r"(?:양생|제조|생산|작업|시공|근무|개발|운영|시스템|네트워크|설비|보행|보도|주차|물류|경영|시장|산업|유통|도시|현장|공장)\s*환경"
+    r"|재산과\s*생명|생명과\s*재산|인명과\s*재산"
+)
+
+# MSDS(물질안전보건자료) 법정 항목·EPD 환경영향범주 정의·공식 인증사유 문구는 광고 수사가 아니다.
+_BOILERPLATE_RE = re.compile(
+    r"나\.\s*환경을\s*보호하기\s*위해"
+    r"|부정적인\s*환경\s*영향"
+    r"|오존층\s*(?:감소|파괴)|광화학적\s*오존|호르몬\s*붕괴|부영양화|산성화\s*\("
+    r"|지구\s*온난화\s*가능성\)"
+    r"|자원순환성\s*향상\s*,\s*생활\s*환경오염\s*감소"
+)
+
+
+def _is_repeated_title(text):
+    """'환경 생태블록 환경 생태블록'처럼 같은 제목이 2번 반복된 줄은 제외한다."""
+    tokens = text.split()
+    if len(tokens) >= 2 and len(tokens) % 2 == 0:
+        half = len(tokens) // 2
+        if tokens[:half] == tokens[half:]:
+            return True
+    return False
+
+
+def _has_eco_trigger(text):
+    cleaned = _NON_ECO_CONTEXT_RE.sub("", text)
+    if any(word in cleaned for word in EMOTIVE):
+        return True
+    return bool(_CHILD_WORD_RE.search(cleaned))
 
 _model = None
 _load_tried = False
@@ -58,13 +94,18 @@ def detect(text, threshold=DEFAULT_THRESHOLD, limit=20):
     seen = set()
     lines = []
     for raw_line in str(text or "").splitlines():
-        s = " ".join(raw_line.split()).strip()
+        s = " ".join(re.sub(r"[\x00-\x1f\x7f]+", " ", raw_line).split()).strip()
         if not (10 <= len(s) <= 120):
             continue
-        if s in seen:
+        dedupe_key = re.sub(r"\s+", "", s)
+        if dedupe_key in seen:
             continue
-        seen.add(s)
-        if any(word in s for word in EMOTIVE):
+        seen.add(dedupe_key)
+        if _is_repeated_title(s):
+            continue
+        if _BOILERPLATE_RE.search(s):
+            continue
+        if _has_eco_trigger(s):
             lines.append(s)
 
     candidates = []
