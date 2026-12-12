@@ -38,6 +38,7 @@ import ingest_config as ingest
 import input_readers
 import job_control
 import job_queue as job_store_module
+import ml_detector
 import product_categories
 import taxonomy
 import web_fetch
@@ -94,6 +95,18 @@ def read_upload():
     return data.get("text", ""), {}
 
 
+def attach_ml_candidates(result, text):
+    """ML 모호 수사 후보를 결과에 붙인다. 실패해도 검증 결과를 깨지 않는다."""
+    try:
+        result["ml_candidates"] = ml_detector.detect(text)
+    except Exception as exc:
+        result["ml_candidates"] = {
+            "enabled": False, "threshold": 0.5, "candidate_count": 0,
+            "candidates": [], "note": "ML 후보 탐지 실패: %s" % exc,
+        }
+    return result
+
+
 def run_verification(raw, filename="", content_type="", allow_ocr=True):
     """파일 바이트 1건을 추출·검증한다. 대기열 작업과 동기 API가 함께 쓴다."""
     try:
@@ -107,7 +120,7 @@ def run_verification(raw, filename="", content_type="", allow_ocr=True):
         return {"ok": False, "code": "no_text",
                 "message": "검증할 텍스트가 없습니다. file 또는 text를 보내세요."}
     job_control.raise_if_cancelled()
-    result = engine.verify_text(text)
+    result = attach_ml_candidates(engine.verify_text(text), text)
     job_control.raise_if_cancelled()
     extra = {key: value for key, value in info.items() if key != "text"}
     if extra:
@@ -253,7 +266,7 @@ def verify():
             return jsonify({"code": "no_text",
                             "error": "검증할 텍스트가 없습니다. file 또는 text를 보내세요."}), 400
         job_control.raise_if_cancelled()
-        result = engine.verify_text(text)
+        result = attach_ml_candidates(engine.verify_text(text), text)
         job_control.raise_if_cancelled()
         if extra:
             result["extract"] = extra

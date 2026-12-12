@@ -350,10 +350,46 @@
         </div>
     </section>
 
-    <!-- 04 참고 정보 -->
-    <section class="report" th:if="${!#lists.isEmpty(result.prices) or !#lists.isEmpty(result.carbon)}">
+    <!-- 04 ML 모호 수사 검토 후보 -->
+    <section class="report" th:if="${result['ml_candidates'] != null}">
         <div class="report__head">
             <span class="report__no">04</span>
+            <h2>ML 모호 수사 검토 후보</h2>
+            <span class="hint" th:text="${result['ml_candidates']['candidate_count']} + ' candidates'">0 candidates</span>
+        </div>
+
+        <div class="card">
+            <p class="muted"
+               th:text="${result['ml_candidates']['note']} ?: '모호한 수사 검토 후보입니다. 최종 판정 등급에는 반영되지 않습니다.'">
+                모호한 수사 검토 후보입니다. 최종 판정 등급에는 반영되지 않습니다.
+            </p>
+            <div class="table-wrap" th:if="${!#lists.isEmpty(result['ml_candidates']['candidates'])}">
+                <table class="table table--stack">
+                    <thead>
+                    <tr>
+                        <th scope="col">후보 문구</th>
+                        <th scope="col">ML 확률</th>
+                    </tr>
+                    </thead>
+                    <tbody>
+                    <tr th:each="cand : ${result['ml_candidates']['candidates']}">
+                        <td data-label="후보 문구" th:text="${cand.text}">후보 문구</td>
+                        <td data-label="ML 확률" class="num"
+                            th:text="${#numbers.formatDecimal(cand.probability * 100, 0, 0)} + '%'">0%</td>
+                    </tr>
+                    </tbody>
+                </table>
+            </div>
+            <p class="muted" th:if="${#lists.isEmpty(result['ml_candidates']['candidates'])}">
+                검토 후보 문구가 없습니다.
+            </p>
+        </div>
+    </section>
+
+    <!-- 05 참고 정보 -->
+    <section class="report" th:if="${!#lists.isEmpty(result.prices) or !#lists.isEmpty(result.carbon)}">
+        <div class="report__head">
+            <span class="report__no">05</span>
             <h2>DB 참고 정보</h2>
         </div>
 
@@ -410,7 +446,7 @@
     <!-- 사람 검토 결과 (최종 보고서) -->
     <section class="report" th:if="${reportMode == 'final' and review != null}">
         <div class="report__head">
-            <span class="report__no">05</span>
+            <span class="report__no">06</span>
             <h2>사람 검토</h2>
             <span class="hint">검토 완료</span>
         </div>
@@ -435,7 +471,7 @@
     <section class="report review-panel"
              th:if="${reportMode == 'auto' and reviewStatus != 'reviewed'}">
         <div class="report__head">
-            <span class="report__no">05</span>
+            <span class="report__no">06</span>
             <h2>사람 검토</h2>
             <span class="hint">검토 완료 시 최종 보고서 생성</span>
         </div>

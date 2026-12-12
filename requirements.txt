@@ -16,3 +16,7 @@ pdfplumber
 pymupdf
 pytesseract
 pillow
+
+# ML 모호 수사 후보 탐지 (ml_model.joblib)
+scikit-learn
+joblib

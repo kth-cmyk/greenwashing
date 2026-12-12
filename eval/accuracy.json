@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-11-14T14:19:38",
+  "generated_at": "2026-12-12T16:15:44",
   "today": "2026-11-06",
   "dataset": {
     "path": "eval/golden_set.jsonl",
@@ -18,10 +18,10 @@
       "claim_precision": 100.0,
       "claim_recall": 100.0,
       "claim_f1": 100.0,
-      "verdict_accuracy": 100.0,
-      "grade_accuracy": 100.0,
+      "verdict_accuracy": 94.7,
+      "grade_accuracy": 94.3,
       "false_positive_rate": 0.0,
-      "exact_case_accuracy": 100.0,
+      "exact_case_accuracy": 94.3,
       "low_trust_claims": 78,
       "false_positive_claims": 0
     },
@@ -37,8 +37,8 @@
       {
         "expected": "주의",
         "확인": 0,
-        "주의": 31,
-        "경고": 0,
+        "주의": 24,
+        "경고": 7,
         "판정 불가": 0,
         "미추출": 0
       },
@@ -78,8 +78,8 @@
         "group": "환경표지 만료",
         "cases": 8,
         "product_identity_accuracy": 100.0,
-        "verdict_accuracy": 100.0,
-        "grade_accuracy": 100.0
+        "verdict_accuracy": 25.0,
+        "grade_accuracy": 25.0
       },
       {
         "group": "저탄소제품 유효",
@@ -92,8 +92,8 @@
         "group": "환경성적표지와 저탄소 구분",
         "cases": 10,
         "product_identity_accuracy": 100.0,
-        "verdict_accuracy": 100.0,
-        "grade_accuracy": 100.0
+        "verdict_accuracy": 90.0,
+        "grade_accuracy": 90.0
       },
       {
         "group": "GR 유효",
@@ -212,27 +212,27 @@
       "claim_precision": 100.0,
       "claim_recall": 87.8,
       "claim_f1": 93.5,
-      "verdict_accuracy": 47.3,
-      "grade_accuracy": 52.8,
-      "false_positive_rate": 33.3,
+      "verdict_accuracy": 50.4,
+      "grade_accuracy": 56.1,
+      "false_positive_rate": 38.5,
       "exact_case_accuracy": 22.8,
       "low_trust_claims": 78,
-      "false_positive_claims": 26
+      "false_positive_claims": 30
     },
     "confusion": [
       {
         "expected": "확인",
-        "확인": 38,
+        "확인": 42,
         "주의": 3,
-        "경고": 12,
+        "경고": 8,
         "판정 불가": 0,
         "미추출": 0
       },
       {
         "expected": "주의",
-        "확인": 18,
+        "확인": 19,
         "주의": 5,
-        "경고": 5,
+        "경고": 4,
         "판정 불가": 0,
         "미추출": 3
       },
@@ -246,9 +246,9 @@
       },
       {
         "expected": "판정 불가",
-        "확인": 1,
+        "확인": 4,
         "주의": 1,
-        "경고": 6,
+        "경고": 3,
         "판정 불가": 0,
         "미추출": 13
       }
@@ -258,15 +258,15 @@
         "group": "환경표지 유효",
         "cases": 12,
         "product_identity_accuracy": 50.0,
-        "verdict_accuracy": 58.3,
-        "grade_accuracy": 58.3
+        "verdict_accuracy": 83.3,
+        "grade_accuracy": 83.3
       },
       {
         "group": "포괄적 친환경 주장",
         "cases": 4,
         "product_identity_accuracy": 75.0,
-        "verdict_accuracy": 75.0,
-        "grade_accuracy": 75.0
+        "verdict_accuracy": 100.0,
+        "grade_accuracy": 100.0
       },
       {
         "group": "환경표지 만료",
@@ -402,10 +402,10 @@
     "claim_precision": 0.0,
     "claim_recall": 12.2,
     "claim_f1": 6.5,
-    "verdict_accuracy": 52.7,
-    "grade_accuracy": 47.2,
-    "false_positive_rate": -33.3,
-    "exact_case_accuracy": 77.2
+    "verdict_accuracy": 44.3,
+    "grade_accuracy": 38.2,
+    "false_positive_rate": -38.5,
+    "exact_case_accuracy": 71.5
   },
   "notes": [
     "골든셋 123건은 공식 DB의 유효/만료 인증, 인증유형, 인증사유를 기준으로 기대 판정을 명시해 구성했다.",

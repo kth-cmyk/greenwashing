@@ -1,0 +1,13 @@
+{
+  "trained_at": "2026-12-12T17:03:06+09:00",
+  "labels_path": "D:\\greenwashing_ml\\labels_merged.csv",
+  "n_real": 1685,
+  "n_real_positive": 113,
+  "n_synthetic": 240,
+  "n_synthetic_positive": 120,
+  "features": "word TF-IDF(1-2) + char_wb TF-IDF(3-5) union",
+  "classifier": "LogisticRegression(class_weight=balanced, C=1.0)",
+  "threshold": 0.5,
+  "model_path": "ml_model.joblib",
+  "model_bytes": 755949
+}
