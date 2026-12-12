@@ -5,7 +5,8 @@
 - 유효한 대상 인증이 있고 인증유형/사유가 맞으면 확인
 - 관련 인증은 있으나 유형/사유가 다르거나 만료되었으면 주의
 - 관련 인증 자체가 없으면 경고
-- 제품 미식별, 기능성 시험, DB 범위 밖이면 판정 불가
+- 제품 미식별, DB 범위 밖(에너지/물/녹색건축)이면 판정 불가
+- 기능성 주장(방수/단열/흡음/난연/내구 등)은 추출 범위에서 제외한다
 
 실행: python eval/build_golden.py
 결과: eval/golden_set.jsonl
@@ -190,16 +191,8 @@ def main():
             "{} . {} .".format(name, tail), {claim: "판정 불가"}, row=None, found=False)
 
     functional = [
-        ("방수 성능이 우수합니다.", "방수·방습 주장"),
-        ("단열 성능이 우수합니다.", "단열·보온 주장"),
-        ("흡음 성능이 우수합니다.", "흡음·차음 주장"),
-        ("난연 성능이 우수합니다.", "난연·불연 주장"),
-        ("내구성이 우수합니다.", "내구·내후 주장"),
-        ("경량 제품입니다.", "경량·시공성 주장"),
-        ("고강도 제품입니다.", "고강도·구조성 주장"),
         ("에너지 절감 효과가 있습니다.", "에너지 절감·고효율 주장"),
         ("절수 성능이 우수합니다.", "물 절약·절수 주장"),
-        ("방습 성능이 우수합니다.", "방수·방습 주장"),
     ]
     for index, (sentence, claim) in enumerate(functional, 1):
         row = take(low_rows, 1, used)[0]
@@ -264,12 +257,6 @@ def main():
             "{} . 제조사: {} . 환경표지 인증 제품입니다. 라돈 차단 성능이 확인되었습니다.".format(
                 row["name"], row["company"]),
             {"환경표지 인증 주장": "확인", "라돈 차단/저감 주장": "주의"}, row)
-
-    for index, row in enumerate(take(env_rows, 3, used), 1):
-        add("multi-unable-{:02d}".format(index), "확인과 판정 불가 혼합",
-            "{} . 제조사: {} . 환경표지 인증 제품입니다. 방수 성능이 우수합니다.".format(
-                row["name"], row["company"]),
-            {"환경표지 인증 주장": "확인", "방수·방습 주장": "판정 불가"}, row)
 
     for index, row in enumerate(take(env_rows, 2, used), 1):
         add("english-env-{:02d}".format(index), "영문 환경표지",

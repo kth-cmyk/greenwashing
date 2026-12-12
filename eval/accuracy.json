@@ -1,34 +1,34 @@
 {
-  "generated_at": "2026-12-12T16:15:44",
+  "generated_at": "2026-12-13T01:21:04",
   "today": "2026-11-06",
   "dataset": {
     "path": "eval/golden_set.jsonl",
     "as_of": "2026-11-06",
-    "cases": 123,
-    "claims": 131,
-    "groups": 20
+    "cases": 112,
+    "claims": 117,
+    "groups": 19
   },
   "current": {
     "label": "현재 엔진 (분류 체계 + 4단계 판정)",
     "summary": {
-      "cases": 123,
-      "expected_claims": 131,
+      "cases": 112,
+      "expected_claims": 117,
       "product_found_accuracy": 100.0,
       "product_identity_accuracy": 100.0,
       "claim_precision": 100.0,
       "claim_recall": 100.0,
       "claim_f1": 100.0,
-      "verdict_accuracy": 94.7,
-      "grade_accuracy": 94.3,
+      "verdict_accuracy": 94.0,
+      "grade_accuracy": 93.8,
       "false_positive_rate": 0.0,
-      "exact_case_accuracy": 94.3,
-      "low_trust_claims": 78,
+      "exact_case_accuracy": 93.8,
+      "low_trust_claims": 67,
       "false_positive_claims": 0
     },
     "confusion": [
       {
         "expected": "확인",
-        "확인": 53,
+        "확인": 50,
         "주의": 0,
         "경고": 0,
         "판정 불가": 0,
@@ -55,7 +55,7 @@
         "확인": 0,
         "주의": 0,
         "경고": 0,
-        "판정 불가": 21,
+        "판정 불가": 10,
         "미추출": 0
       }
     ],
@@ -118,7 +118,7 @@
       },
       {
         "group": "기능성 주장",
-        "cases": 10,
+        "cases": 2,
         "product_identity_accuracy": 100.0,
         "verdict_accuracy": 100.0,
         "grade_accuracy": 100.0
@@ -180,13 +180,6 @@
         "grade_accuracy": 100.0
       },
       {
-        "group": "확인과 판정 불가 혼합",
-        "cases": 3,
-        "product_identity_accuracy": 100.0,
-        "verdict_accuracy": 100.0,
-        "grade_accuracy": 100.0
-      },
-      {
         "group": "영문 환경표지",
         "cases": 2,
         "product_identity_accuracy": 100.0,
@@ -205,26 +198,26 @@
   "baseline": {
     "label": "v0.1 (수정 전, 3단계 판정)",
     "summary": {
-      "cases": 123,
-      "expected_claims": 131,
-      "product_found_accuracy": 87.0,
-      "product_identity_accuracy": 39.8,
+      "cases": 112,
+      "expected_claims": 117,
+      "product_found_accuracy": 86.6,
+      "product_identity_accuracy": 42.0,
       "claim_precision": 100.0,
-      "claim_recall": 87.8,
-      "claim_f1": 93.5,
-      "verdict_accuracy": 50.4,
-      "grade_accuracy": 56.1,
-      "false_positive_rate": 38.5,
-      "exact_case_accuracy": 22.8,
-      "low_trust_claims": 78,
+      "claim_recall": 95.7,
+      "claim_f1": 97.8,
+      "verdict_accuracy": 54.7,
+      "grade_accuracy": 54.5,
+      "false_positive_rate": 44.8,
+      "exact_case_accuracy": 25.0,
+      "low_trust_claims": 67,
       "false_positive_claims": 30
     },
     "confusion": [
       {
         "expected": "확인",
-        "확인": 42,
+        "확인": 40,
         "주의": 3,
-        "경고": 8,
+        "경고": 7,
         "판정 불가": 0,
         "미추출": 0
       },
@@ -250,7 +243,7 @@
         "주의": 1,
         "경고": 3,
         "판정 불가": 0,
-        "미추출": 13
+        "미추출": 2
       }
     ],
     "by_group": [
@@ -312,7 +305,7 @@
       },
       {
         "group": "기능성 주장",
-        "cases": 10,
+        "cases": 2,
         "product_identity_accuracy": 0.0,
         "verdict_accuracy": 0.0,
         "grade_accuracy": 100.0
@@ -374,13 +367,6 @@
         "grade_accuracy": 0.0
       },
       {
-        "group": "확인과 판정 불가 혼합",
-        "cases": 3,
-        "product_identity_accuracy": 66.7,
-        "verdict_accuracy": 33.3,
-        "grade_accuracy": 0.0
-      },
-      {
         "group": "영문 환경표지",
         "cases": 2,
         "product_identity_accuracy": 50.0,
@@ -397,18 +383,18 @@
     ]
   },
   "delta": {
-    "product_found_accuracy": 13.0,
-    "product_identity_accuracy": 60.2,
+    "product_found_accuracy": 13.4,
+    "product_identity_accuracy": 58.0,
     "claim_precision": 0.0,
-    "claim_recall": 12.2,
-    "claim_f1": 6.5,
-    "verdict_accuracy": 44.3,
-    "grade_accuracy": 38.2,
-    "false_positive_rate": -38.5,
-    "exact_case_accuracy": 71.5
+    "claim_recall": 4.3,
+    "claim_f1": 2.2,
+    "verdict_accuracy": 39.3,
+    "grade_accuracy": 39.3,
+    "false_positive_rate": -44.8,
+    "exact_case_accuracy": 68.8
   },
   "notes": [
-    "골든셋 123건은 공식 DB의 유효/만료 인증, 인증유형, 인증사유를 기준으로 기대 판정을 명시해 구성했다.",
+    "골든셋 112건은 공식 DB의 유효/만료 인증, 인증유형, 인증사유를 기준으로 기대 판정을 명시해 구성했다.",
     "제품 식별 정확도는 제품명과 업체명이 모두 일치해야 정답으로 본다.",
     "판정 정확도는 기대 주장별 판정이 일치해야 정답으로 본다.",
     "거짓 긍정률은 주의/경고/판정 불가로 분류된 기대 주장 중 실제로 확인이라고 답한 비율이다.",

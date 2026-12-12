@@ -63,7 +63,7 @@ class OfficeTest(unittest.TestCase):
         self.assertIn("재활용 원료 30%", info["text"])
         self.assertIn("VOCs | 불검출", info["text"])
 
-    def test_pdf_page_limit_blocks_text_over_60(self):
+    def test_pdf_page_limit_partially_reads_text_over_60(self):
         import pymupdf
 
         doc = pymupdf.open()
@@ -72,10 +72,13 @@ class OfficeTest(unittest.TestCase):
             page.insert_text((72, 72), "VOC low emission page {}".format(index + 1))
         raw = doc.tobytes()
         doc.close()
-        with self.assertRaises(input_readers.InputError) as ctx:
-            input_readers.extract_pdf_bytes(raw)
-        self.assertEqual(ctx.exception.code, "pdf_too_many_pages")
-        self.assertIn("60", ctx.exception.message)
+        info = input_readers.extract_pdf_bytes(raw)
+        self.assertEqual(info["pages"], 61)
+        self.assertEqual(info["text_pages"], 60)
+        self.assertTrue(info["page_truncated"])
+        self.assertIn("page 60", info["text"])
+        self.assertNotIn("page 61", info["text"])
+        self.assertTrue(any("60쪽만 분석" in w for w in info["warnings"]))
 
     def test_pdf_page_limit_allows_60_text_pages(self):
         import pymupdf
@@ -88,18 +91,16 @@ class OfficeTest(unittest.TestCase):
         doc.close()
         engine.check_pdf_limits(raw)  # 예외가 없어야 한다
 
-    def test_scan_page_limit_blocks_over_6(self):
+    def test_scan_page_limit_partially_reads_over_30(self):
         import pymupdf
 
         doc = pymupdf.open()
-        for _ in range(7):
+        for _ in range(31):
             doc.new_page()
         raw = doc.tobytes()
         doc.close()
-        with self.assertRaises(input_readers.InputError) as ctx:
-            input_readers.extract_pdf_bytes(raw)
-        self.assertEqual(ctx.exception.code, "scan_pdf_too_many_pages")
-        self.assertIn("6", ctx.exception.message)
+        # 쪽수 초과는 차단하지 않는다. 실제 OCR은 앞 6쪽까지만 수행한다.
+        engine.check_pdf_limits(raw)
 
     def test_scan_page_limit_allows_6(self):
         import pymupdf
@@ -151,8 +152,7 @@ class OfficeTest(unittest.TestCase):
 
         with unittest.mock.patch.dict(os.environ, {"GREENWASH_OCR_WORKERS": "3"}), \
                 unittest.mock.patch.object(ocr_runner, "run", fake_run):
-            text = engine._ocr_pdf_bytes(raw, 3, 3, 72)
-        lines = text.split("\n")
+            lines = engine._ocr_pdf_bytes(raw, 3, 3, 72)
         self.assertEqual(len(lines), 3)
         self.assertTrue(lines[0].endswith("W1653") or lines[0].startswith("W"))
         widths_px = [int(line[1:]) for line in lines]
@@ -412,6 +412,141 @@ class ApiInputTest(unittest.TestCase):
         body = result.get_json()
         self.assertIn("claims", body)
         self.assertEqual(body.get("extract", {}).get("method"), "text")
+
+
+class OcrCorrectionTest(unittest.TestCase):
+    def test_company_and_word_correction(self):
+        db = engine.DB()
+        if "토암" not in engine._company_cores(db):
+            self.skipTest("토암콘크리트 업체 정보 없음")
+        out = engine.correct_ocr_text(
+            "쥐토맘콘크리트는 친환경 제품을 샘산하고 있습니다.", db)
+        self.assertIn("토암콘크리트", out)
+        self.assertIn("생산하고", out)
+        self.assertNotIn("토맘", out)
+        self.assertNotIn("샘산", out)
+
+
+class PartialCandidateTest(unittest.TestCase):
+    @unittest.skipUnless(
+        os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "greenwashing.db")),
+        "greenwashing.db 없음")
+    def test_partial_candidate_includes_details(self):
+        db = engine.DB()
+        result = engine.verify_text("규조토하임 페인트타입 친환경 페인트입니다", db=db)
+        partial = result["product"]["partial"]
+        self.assertIsNotNone(partial)
+        self.assertIn("규조토하임", partial["name"])
+        self.assertTrue(partial["certs"])
+        self.assertTrue(partial["certs"][0]["cert_no"])
+
+    @unittest.skipUnless(
+        os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "greenwashing.db")),
+        "greenwashing.db 없음")
+    def test_company_name_only_does_not_identify_product(self):
+        db = engine.DB()
+        result = engine.verify_text("(주)토암콘크리트 친환경 제품입니다.", db=db)
+        self.assertFalse(result["product"]["found"])
+        self.assertFalse(result["cert_number_verified"])
+
+    @unittest.skipUnless(
+        os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "greenwashing.db")),
+        "greenwashing.db 없음")
+    def test_generic_number_collision_does_not_identify_product(self):
+        db = engine.DB()
+        result = engine.verify_text("제품 가격은 21715원입니다. 친환경 제품입니다.", db=db)
+        self.assertFalse(result["product"]["found"])
+        self.assertFalse(result["cert_number_verified"])
+
+    @unittest.skipUnless(
+        os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "greenwashing.db")),
+        "greenwashing.db 없음")
+    def test_labeled_cert_number_identifies_product(self):
+        db = engine.DB()
+        row = db.con.execute(
+            "SELECT c.cert_no, p.name, p.company FROM certifications c "
+            "JOIN products p ON p.id = c.product_id "
+            "WHERE c.cert_no LIKE '2025-%' AND c.is_current = 1 LIMIT 1").fetchone()
+        if not row:
+            self.skipTest("2025- 인증번호 없음")
+        result = engine.verify_text(
+            "{} {} 인증번호 {} 친환경 건축자재입니다".format(row[1], row[2], row[0]), db=db)
+        self.assertTrue(result["product"]["found"])
+        self.assertTrue(result["cert_number_verified"])
+
+    @unittest.skipUnless(
+        os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "greenwashing.db")),
+        "greenwashing.db 없음")
+    def test_multi_product_pages_judged_separately(self):
+        db = engine.DB()
+        row1 = db.con.execute(
+            "SELECT id,name,company FROM products WHERE name LIKE '%규조토하임 페인트타입%' LIMIT 1").fetchone()
+        row2 = db.con.execute(
+            "SELECT id,name,company FROM products WHERE name LIKE '%포러스페이브%투수 80T%' LIMIT 1").fetchone()
+        if not row1 or not row2:
+            self.skipTest("테스트 제품 없음")
+        pages = [
+            "{} {} 친환경 페인트입니다. 환경표지 인증 제품입니다.".format(row1[1], row1[2]),
+            "제품 설명 페이지입니다.",
+            "{} {} 친환경 블록입니다.".format(row2[1], row2[2]),
+            "저탄소 제품 인증을 받았습니다.",
+        ]
+        result = engine.verify_text("\n".join(pages), db=db, page_texts=pages)
+        self.assertTrue(result.get("multi_product"))
+        ids = {g["product"]["id"] for g in result["products"] if g["product"]}
+        self.assertEqual(ids, {row1[0], row2[0]})
+
+
+class JobRejudgeApiTest(unittest.TestCase):
+    @unittest.skipUnless(
+        os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "greenwashing.db")),
+        "greenwashing.db 없음")
+    def test_forced_product_rejudge(self):
+        db = engine.DB()
+        row = db.con.execute(
+            "SELECT id FROM products WHERE company LIKE '%토암콘크리트%' LIMIT 1").fetchone()
+        if not row:
+            self.skipTest("토암콘크리트 제품 없음")
+        result = engine.verify_text(
+            "친환경 제품입니다", db=db, forced_product_id=row[0])
+        self.assertTrue(result["product"]["found"])
+        self.assertTrue(result["product"]["forced"])
+        self.assertEqual(result["product"]["id"], row[0])
+
+    @unittest.skipUnless(
+        os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "greenwashing.db")),
+        "greenwashing.db 없음")
+    def test_job_rejudge_endpoint(self):
+        import time
+
+        import api as api_module
+
+        db = engine.DB()
+        row = db.con.execute(
+            "SELECT id FROM products WHERE company LIKE '%토암콘크리트%' LIMIT 1").fetchone()
+        if not row:
+            self.skipTest("토암콘크리트 제품 없음")
+        client = api_module.app.test_client()
+        resp = client.post(
+            "/api/jobs",
+            data={"file": (io.BytesIO("친환경 제품입니다".encode("utf-8")), "x.txt")},
+            content_type="multipart/form-data")
+        self.assertEqual(resp.status_code, 202)
+        job_id = resp.get_json()["job_id"]
+        for _ in range(150):
+            status = client.get("/api/jobs/%s" % job_id).get_json()
+            if status["status"] == "done":
+                break
+            time.sleep(0.2)
+        self.assertEqual(status["status"], "done")
+        resp2 = client.post(
+            "/api/jobs/%s/rejudge" % job_id, json={"product_id": row[0]})
+        self.assertEqual(resp2.status_code, 200)
+        result = resp2.get_json()["result"]
+        self.assertTrue(result["product"]["found"])
+        self.assertEqual(result["product"]["id"], row[0])
+        self.assertTrue(result["product"]["forced"])
+        self.assertNotIn("_text", result)
 
 
 if __name__ == "__main__":

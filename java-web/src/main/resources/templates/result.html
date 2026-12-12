@@ -7,8 +7,8 @@
     <title th:text="${reportMode == 'final'} ? '최종 검증 보고서 — 그린워싱 위험 신호 검증'
                      : (${reportMode == 'auto'} ? '자동 분석 결과 — 그린워싱 위험 신호 검증'
                      : '검증 결과 — 그린워싱 위험 신호 검증')">검증 결과 — 그린워싱 위험 신호 검증</title>
-    <link rel="stylesheet" th:href="@{/css/ink/tokens.css}">
-    <link rel="stylesheet" th:href="@{/css/ink/components.css}">
+    <link rel="stylesheet" th:href="@{/css/ink/tokens.css(v='20261212h')}">
+    <link rel="stylesheet" th:href="@{/css/ink/components.css(v='20261212h')}">
     <style>
         .report-mode {
             display: flex;
@@ -100,6 +100,8 @@
             <span class="chip" th:text="${result['language_label']}">한국어</span>
             <span class="chip" th:if="${result['extract']?.pages != null}"
                   th:text="'PDF ' + ${result['extract']['pages']} + '쪽'">PDF</span>
+            <span class="chip" th:if="${result['extract']?.page_truncated}"
+                  th:text="'부분 분석 ' + ${result['extract']['pages']} + '쪽 중 ' + ${result['extract']['method'] == 'ocr' ? result['extract']['ocr_pages'] : result['extract']['text_pages']} + '쪽'">부분 분석</span>
             <span class="chip" th:if="${result['extract']?.method == 'ocr'}"
                   th:text="'OCR · ' + ${result['extract']?.ocr_pages} + '쪽'">OCR</span>
             <span class="chip" th:if="${result['cert_number_verified']}">인증번호 직접 확인</span>
@@ -215,6 +217,21 @@
                     <span class="match-reasons__label">식별 근거</span>
                     <span class="tag" th:each="r : ${result.product.match_reasons}" th:text="${r}">업체명 일치</span>
                 </div>
+                <div class="multi-products" th:if="${result['multi_product'] == true and result['products'] != null}">
+                    <p class="partial-candidate__label">페이지별 제품 판정</p>
+                    <ul class="partial-candidates">
+                        <li th:each="g : ${result['products']}">
+                            <span class="partial-candidate__main">
+                                <b th:text="${g.product != null ? g.product.name : '제품 미식별'}">제품</b>
+                                <span th:if="${g.product != null and g.product.company != null}" th:text="'(' + ${g.product.company} + ')'">(업체)</span>
+                                <span class="hint">p.<span th:each="pg, st : ${g.pages}" th:text="${pg} + ${st.last ? '' : ', '}"></span></span>
+                            </span>
+                            <span class="badge"
+                                  th:classappend="${g.summary['등급'] == '정상'} ? 'badge--ok' : (${g.summary['등급'] == '주의'} ? 'badge--warn' : (${g.summary['등급'] == '경고'} ? 'badge--bad' : 'badge--unknown'))"
+                                  th:text="${g.summary['등급']}">판정</span>
+                        </li>
+                    </ul>
+                </div>
             </div>
 
             <div th:unless="${result.product.found}">
@@ -226,13 +243,82 @@
                     <b th:text="${result.product.partial.candidate_count}">2</b>곳이라
                     업체명 없이는 제품을 특정할 수 없습니다. 문서에 업체명을 함께 표기해 주세요.
                 </div>
-                <p class="muted" style="margin-top:8px" th:if="${result.product.partial != null}">
-                    <span th:if="${result.product.partial.ambiguous}">대표 후보: </span>
-                    <span th:unless="${result.product.partial.ambiguous}">부분 일치 후보: </span>
-                    <b th:text="${result.product.partial.name}">후보</b>
-                    <span th:if="${result.product.partial.company != null}" th:text="' (' + ${result.product.partial.company} + ')'"></span>
-                    <span th:text="'(일치도 ' + ${result.product.partial.score} + ')'"></span>
-                </p>
+                <div class="partial-candidate" th:if="${result.product.partial != null}">
+                    <p class="partial-candidate__head">
+                        <span class="partial-candidate__kind" th:if="${result.product.partial.ambiguous}">대표 후보</span>
+                        <span class="partial-candidate__kind" th:unless="${result.product.partial.ambiguous}">부분 일치 후보</span>
+                        <b th:text="${result.product.partial.name}">후보</b>
+                        <span th:if="${result.product.partial.company != null}" th:text="'(' + ${result.product.partial.company} + ')'">(업체)</span>
+                        <span class="hint" th:text="'이름 일치도 ' + ${result.product.partial.score}">이름 일치도 0.00</span>
+                    </p>
+                    <p class="muted partial-candidate__note" th:if="${result.product.partial.ambiguous}">
+                        동일한 제품명을 가진 업체가 <b th:text="${result.product.partial.candidate_count}">3</b>곳이라
+                        대표 후보 1개만 예시로 표시했습니다. 문서에 적힌 업체와 다를 수 있습니다.
+                    </p>
+                    <div class="info-grid">
+                        <div class="info" th:if="${result.product.partial.category != null and result.product.partial.category != ''}">
+                            <span class="k">분류</span>
+                            <span class="v" th:text="${result.product.partial.category}">분류</span>
+                        </div>
+                        <div class="info" th:if="${result.product.partial.purpose != null and result.product.partial.purpose != ''}">
+                            <span class="k">제품 용도</span>
+                            <span class="v" th:text="${result.product.partial.purpose}">용도</span>
+                        </div>
+                        <div class="info" th:if="${result.product.partial.model != null and result.product.partial.model != ''}">
+                            <span class="k">모델</span>
+                            <span class="v" th:text="${result.product.partial.model}">모델</span>
+                        </div>
+                        <div class="info" th:if="${result.product.partial.spec != null and result.product.partial.spec != ''}">
+                            <span class="k">규격</span>
+                            <span class="v" th:text="${result.product.partial.spec}">규격</span>
+                        </div>
+                    </div>
+                    <div th:if="${!#lists.isEmpty(result.product.partial.certs)}">
+                        <p class="partial-candidate__label">후보 제품의 인증 (참고용 · 확정 식별 아님)</p>
+                        <ul class="partial-certs">
+                            <li th:each="c : ${result.product.partial.certs}">
+                                <b th:text="${c.scheme}">환경표지</b>
+                                <span class="num" th:text="${c.cert_no}">인증번호</span>
+                                <span class="num" th:text="${(c.cert_start == null or c.cert_start == '') and (c.cert_end == null or c.cert_end == '') ? '기간 미상' : (c.cert_start ?: '—') + ' ~ ' + (c.cert_end ?: '—')}">기간</span>
+                                <span class="badge badge--bad" th:if="${c.cancel_date != null and c.cancel_date != ''}" th:text="'취소 ' + ${c.cancel_date}">취소</span>
+                                <span class="muted" th:if="${c.cert_reason != null and c.cert_reason != ''}" th:text="'· ' + ${c.cert_reason}">사유</span>
+                            </li>
+                        </ul>
+                    </div>
+                    <p class="muted" th:if="${#lists.isEmpty(result.product.partial.certs)}">후보 제품에 연결된 인증 정보가 없습니다.</p>
+                    <p class="muted partial-candidate__note">후보일 뿐 확정 식별이 아닙니다. 문서에 정확한 제품명·업체명·모델명이 함께 표기되면 식별 정확도가 높아집니다.</p>
+                </div>
+
+                <div class="partial-select" th:if="${result.product.partial != null and !#lists.isEmpty(result.product.partial.candidates)}">
+                    <p class="partial-candidate__label">후보 중에서 선택</p>
+                    <ul class="partial-candidates">
+                        <li th:each="cand : ${result.product.partial.candidates}">
+                            <span class="partial-candidate__main">
+                                <b th:text="${cand.name}">후보</b>
+                                <span th:if="${cand.company != null}" th:text="'(' + ${cand.company} + ')'">(업체)</span>
+                                <span class="hint" th:text="'이름 일치도 ' + ${cand.score}">이름 일치도 0.00</span>
+                            </span>
+                            <form method="post" action="/verify/rejudge" class="partial-candidate__form">
+                                <input type="hidden" name="productId" th:value="${cand.id}">
+                                <input type="hidden" name="jobId" th:if="${jobId != null}" th:value="${jobId}">
+                                <input type="hidden" name="text" th:if="${inputText != null}" th:value="${inputText}">
+                                <input type="hidden" name="source" th:if="${filename != null}" th:value="${filename}">
+                                <button type="submit" class="btn btn--ghost">이 제품으로 다시 판정</button>
+                            </form>
+                        </li>
+                    </ul>
+                </div>
+
+                <div class="partial-search" id="partialSearch" th:attr="data-job-id=${jobId},data-filename=${filename}">
+                    <p class="partial-candidate__label">업체·제품명으로 검색</p>
+                    <div class="partial-search__row">
+                        <input type="search" id="partialSearchInput" placeholder="업체명 또는 제품명 (예: 토암콘크리트, 규조토하임)" aria-label="업체명 또는 제품명 검색">
+                        <button type="button" class="btn btn--ghost" id="partialSearchBtn">검색</button>
+                    </div>
+                    <ul class="partial-candidates" id="partialSearchResults"></ul>
+                    <p class="muted" id="partialSearchEmpty" hidden>검색 결과가 없습니다.</p>
+                    <textarea id="rejudgeText" hidden th:if="${inputText != null}" th:text="${inputText}"></textarea>
+                </div>
             </div>
         </div>
     </section>
@@ -294,7 +380,7 @@
     <section class="report">
         <div class="report__head">
             <span class="report__no">03</span>
-            <h2>광고 주장별 근거 대조</h2>
+            <h2>주장별 근거 대조</h2>
             <span class="hint" th:text="${#lists.size(result.claims)} + ' claims'">0 claims</span>
         </div>
 
@@ -327,6 +413,8 @@
                 </div>
 
                 <blockquote class="claim__quote" th:text="${c.claim}">광고 주장 문구</blockquote>
+                <p class="muted claim__product" th:if="${result['multi_product'] == true and c['product_name'] != null}"
+                   th:text="${c['product_name']} + (${c['product_company'] != null} ? ' (' + ${c['product_company']} + ')' : '')">제품</p>
 
                 <dl class="claim__meta">
                     <dt>필요 근거</dt>
@@ -494,6 +582,8 @@
                 <p>
                     <b th:text="|${#numbers.formatInteger(i.count, 2)}. |">01. </b>
                     <span th:text="${c.claim}">광고 주장 문구</span>
+                    <span class="muted" th:if="${result['multi_product'] == true and c['product_name'] != null}"
+                          th:text="'· ' + ${c['product_name']}">· 제품</span>
                 </p>
                 <label>
                     판정
@@ -520,6 +610,86 @@
 <footer class="wrap footer">
     <span>서울과학기술대학교 건축프로그래밍 2반 2조@2026</span>
 </footer>
+
+<script>
+(function () {
+  var box = document.getElementById('partialSearch');
+  if (!box) { return; }
+  var input = document.getElementById('partialSearchInput');
+  var btn = document.getElementById('partialSearchBtn');
+  var list = document.getElementById('partialSearchResults');
+  var empty = document.getElementById('partialSearchEmpty');
+  var jobId = box.getAttribute('data-job-id') || '';
+  var filename = box.getAttribute('data-filename') || '';
+  var textEl = document.getElementById('rejudgeText');
+
+  function makeRejudgeForm(item) {
+    var form = document.createElement('form');
+    form.method = 'post';
+    form.action = '/verify/rejudge';
+    form.className = 'partial-candidate__form';
+    function hidden(name, value) {
+      if (value === null || value === undefined || value === '') { return; }
+      var el = document.createElement('input');
+      el.type = 'hidden'; el.name = name; el.value = value;
+      form.appendChild(el);
+    }
+    hidden('productId', item.id);
+    hidden('jobId', jobId || null);
+    hidden('text', textEl ? textEl.value : null);
+    hidden('source', filename || null);
+    var button = document.createElement('button');
+    button.type = 'submit';
+    button.className = 'btn btn--ghost';
+    button.textContent = '이 제품으로 다시 판정';
+    form.appendChild(button);
+    return form;
+  }
+
+  function doSearch() {
+    var q = input.value.trim();
+    if (!q) { return; }
+    fetch('/api/product-search?q=' + encodeURIComponent(q))
+      .then(function (r) { return r.json(); })
+      .then(function (items) {
+        list.innerHTML = '';
+        empty.hidden = items.length > 0;
+        items.slice(0, 10).forEach(function (item) {
+          var li = document.createElement('li');
+          var main = document.createElement('span');
+          main.className = 'partial-candidate__main';
+          var name = document.createElement('b');
+          name.textContent = item.name || '';
+          main.appendChild(name);
+          if (item.company) {
+            var comp = document.createElement('span');
+            comp.textContent = ' (' + item.company + ')';
+            main.appendChild(comp);
+          }
+          if (item.cert_count) {
+            var certs = document.createElement('span');
+            certs.className = 'hint';
+            certs.textContent = '인증 ' + item.cert_count + '건';
+            main.appendChild(certs);
+          }
+          li.appendChild(main);
+          li.appendChild(makeRejudgeForm(item));
+          list.appendChild(li);
+        });
+      })
+      .catch(function () {
+        list.innerHTML = '';
+        empty.hidden = false;
+        empty.textContent = '검색 중 오류가 발생했습니다.';
+      });
+  }
+
+  btn.addEventListener('click', doSearch);
+  input.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { e.preventDefault(); doSearch(); }
+  });
+})();
+</script>
 
 </body>
 </html>

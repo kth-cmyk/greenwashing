@@ -13,6 +13,7 @@ import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -257,6 +258,7 @@ public class VerifyController {
             model.addAttribute("result", result);
             model.addAttribute("filename",
                     (source == null || source.isBlank()) ? "(직접 입력)" : source);
+            model.addAttribute("inputText", text);
             model.addAttribute("reportMode", "text");
             model.addAttribute("reviewStatus", "none");
             return "result";
@@ -266,16 +268,77 @@ public class VerifyController {
         }
     }
 
+    /** 결과 화면에서 직접 고른 제품으로 다시 판정한다 (작업 텍스트 또는 입력 텍스트 사용). */
+    @PostMapping("/verify/rejudge")
+    public String rejudge(@RequestParam Map<String, String> params, Model model) {
+        String productId = params.get("productId");
+        String jobId = params.get("jobId");
+        String text = params.get("text");
+        String source = params.get("source");
+        try {
+            if (jobId != null && !jobId.isBlank()) {
+                Map<String, Object> job = api.rejudgeJob(jobId, productId);
+                model.addAttribute("result", job.get("result"));
+                model.addAttribute("filename", job.get("filename"));
+                model.addAttribute("jobId", jobId);
+                model.addAttribute("reportMode", "auto");
+                model.addAttribute("reviewStatus", "pending");
+                return "result";
+            }
+            if (text == null || text.isBlank()) {
+                model.addAttribute("error", "다시 판정할 텍스트가 없습니다. 파일을 다시 올려 주세요.");
+                return indexWith("verify", model);
+            }
+            Map<String, Object> result = api.verifyText(text, productId);
+            model.addAttribute("result", result);
+            model.addAttribute("filename",
+                    (source == null || source.isBlank()) ? "(직접 입력)" : source);
+            model.addAttribute("inputText", text);
+            model.addAttribute("reportMode", "text");
+            model.addAttribute("reviewStatus", "none");
+            return "result";
+        } catch (Exception e) {
+            if (jobId != null && !jobId.isBlank()) {
+                model.addAttribute("queueTitle", "다시 판정하지 못했습니다");
+                model.addAttribute("queueMessage", friendly(e));
+                return "queue";
+            }
+            model.addAttribute("error", friendly(e));
+            return indexWith("verify", model);
+        }
+    }
+
+    /** 결과 화면의 제품 검색 팝업용 JSON 중계. */
+    @GetMapping("/api/product-search")
+    @ResponseBody
+    public Object productSearch(@RequestParam(value = "q", required = false) String q) {
+        try {
+            Map<String, Object> res = api.search(
+                    q == null ? "" : q, "", "", "", "", "all", "name", "asc", 1, 10);
+            Object items = res.get("items");
+            return items == null ? List.of() : items;
+        } catch (Exception e) {
+            return List.of();
+        }
+    }
+
     /** 사용자가 지정한 URL 1개만 읽어 미리보기를 만든다. 링크 탐색은 하지 않는다. */
     @PostMapping("/fetch-url")
-    public String fetchUrl(@RequestParam("url") String url, Model model) {
+    public String fetchUrl(@RequestParam("url") String url,
+                           @RequestParam(value = "jobId", required = false) String jobId,
+                           jakarta.servlet.http.HttpServletRequest request,
+                           Model model) {
         model.addAttribute("urlValue", url == null ? "" : url);
         if (url == null || url.isBlank()) {
             model.addAttribute("error", "URL을 입력해 주세요.");
             return indexWith("verify", model);
         }
+        String fetchJobId = (jobId == null || jobId.isBlank()) ? UUID.randomUUID().toString() : jobId;
+        String forwarded = request.getHeader("X-Forwarded-For");
+        String clientIp = (forwarded != null && !forwarded.isBlank())
+                ? forwarded.split(",")[0].trim() : request.getRemoteAddr();
         try {
-            model.addAttribute("fetched", api.fetchUrl(url));
+            model.addAttribute("fetched", api.fetchUrl(url, fetchJobId, clientIp));
         } catch (Exception e) {
             if (isUploadBlocked(e)) {
                 model.addAttribute("uploadWarning", e.getMessage());

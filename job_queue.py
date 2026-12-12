@@ -85,6 +85,7 @@ class JobQueue:
                 "finished_at": None,
                 "input_path": input_path,
                 "result": None,
+                "text": None,
                 "final_result": None,
                 "review_status": "pending",
                 "review": None,
@@ -119,6 +120,25 @@ class JobQueue:
                 "code": job["code"],
                 "message": job["message"],
             }
+
+    def get_text(self, job_id):
+        with self._cond:
+            job = self._jobs.get(job_id)
+            return job.get("text") if job else None
+
+    def replace_result(self, job_id, new_result):
+        """선택한 제품으로 다시 판정한 결과를 기존 결과 자리에 교체한다."""
+        with self._cond:
+            job = self._jobs.get(job_id)
+            if job is None or job["status"] != "done":
+                return False
+            job["result"] = new_result
+            job["final_result"] = None
+            job["review_status"] = "pending"
+            job["review"] = None
+            self._write_result(job)
+            self._cond.notify_all()
+            return True
 
     def cancel(self, job_id):
         """대기 중이면 큐에서 제거하고, 실행 중이면 job_control로 중단한다."""
@@ -304,7 +324,11 @@ class JobQueue:
                 with self._cond:
                     if result and result.get("ok"):
                         job["status"] = "done"
-                        job["result"] = result.get("result")
+                        res = result.get("result")
+                        if isinstance(res, dict):
+                            # 재판정용 원문 텍스트는 메모리에서만 보관하고 결과에서는 제거한다.
+                            job["text"] = res.pop("_text", None)
+                        job["result"] = res
                     else:
                         result = result or {}
                         job["status"] = "failed"

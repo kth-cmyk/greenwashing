@@ -3,7 +3,7 @@
 
   var MAX_UPLOAD_BYTES = 120 * 1024 * 1024;
   var PDF_TEXT_MAX_PAGES = 60;
-  var PDF_SCAN_MAX_PAGES = 6;
+  var PDF_SCAN_MAX_PAGES = 30;
   var PDF_TEXT_MAX_BYTES = 50 * 1024 * 1024;
   var PDF_SCAN_MAX_BYTES = 30 * 1024 * 1024;
   var mobileQuery = window.matchMedia('(max-width: 760px)');
@@ -74,24 +74,29 @@
   }
 
   function pdfLimitMessage(info) {
+    // 용량 초과만 차단한다. 쪽수 초과는 부분 분석으로 진행한다.
     if (info.isText) {
       if (info.bytes > PDF_TEXT_MAX_BYTES) {
         return 'PDF는 최대 50MB까지 업로드할 수 있습니다. 이 파일은 '
           + mbText(info.bytes) + 'MB입니다.';
-      }
-      if (info.pages > PDF_TEXT_MAX_PAGES) {
-        return '텍스트 PDF는 최대 60쪽까지 업로드할 수 있습니다. 이 파일은 '
-          + info.pages + '쪽입니다.';
       }
     } else {
       if (info.bytes > PDF_SCAN_MAX_BYTES) {
         return '스캔 PDF는 OCR 기준 최대 30MB까지 업로드할 수 있습니다. 이 파일은 '
           + mbText(info.bytes) + 'MB입니다.';
       }
-      if (info.pages > PDF_SCAN_MAX_PAGES) {
-        return '스캔 PDF는 OCR 기준 최대 6쪽까지 업로드할 수 있습니다. 이 파일은 '
-          + info.pages + '쪽입니다.';
-      }
+    }
+    return '';
+  }
+
+  function pdfPartialMessage(info) {
+    if (info.isText && info.pages > PDF_TEXT_MAX_PAGES) {
+      return '텍스트 PDF가 ' + info.pages + '쪽입니다. 앞 ' + PDF_TEXT_MAX_PAGES
+        + '쪽까지만 분석하고 나머지는 검증되지 않습니다. 계속하시겠습니까?';
+    }
+    if (!info.isText && info.pages > PDF_SCAN_MAX_PAGES) {
+      return '스캔 PDF가 ' + info.pages + '쪽입니다. OCR은 앞 ' + PDF_SCAN_MAX_PAGES
+        + '쪽까지만 분석하고 나머지는 검증되지 않습니다. 계속하시겠습니까?';
     }
     return '';
   }
@@ -295,6 +300,52 @@
     });
   }
 
+  function startFetchUrl(form) {
+    if (state.processing) { return; }
+    var urlInput = form.querySelector('input[name="url"]');
+    var urlValue = urlInput ? urlInput.value.trim() : '';
+    if (!urlValue) { return; }
+
+    state.jobId = newJobId();
+    var fd = new FormData(form);
+    fd.set('jobId', state.jobId);
+    state.controller = new AbortController();
+
+    showOverlay(urlValue.length > 48 ? urlValue.slice(0, 48) + '…' : urlValue);
+    if (overlayDetail) {
+      overlayDetail.textContent = '페이지를 읽고 있습니다. 이미지 뷰어 OCR은 시간이 걸릴 수 있습니다.';
+    }
+    var btn = form.querySelector('button[type="submit"]');
+    if (btn) {
+      btn.dataset.label = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = '불러오는 중…';
+    }
+
+    fetch(form.action, {
+      method: 'POST',
+      body: fd,
+      signal: state.controller.signal,
+      credentials: 'same-origin'
+    }).then(function (response) {
+      if (!response.ok) {
+        sendCancel();
+        throw new Error('서버 응답 ' + response.status);
+      }
+      return response.text();
+    }).then(function (html) {
+      hideOverlay();
+      document.open();
+      document.write(html);
+      document.close();
+    }).catch(function (error) {
+      if (error && error.name === 'AbortError') { return; }
+      hideOverlay();
+      resetButton(form);
+      showFileWarning('URL 읽기 오류가 발생했습니다: ' + (error && error.message ? error.message : error));
+    });
+  }
+
   function cancelProcessing() {
     if (!state.processing) { return; }
     state.processing = false;
@@ -352,6 +403,10 @@
               showClientWarning(message);
               return;
             }
+            var partialMessage = pdfPartialMessage(info);
+            if (partialMessage && !window.confirm(partialMessage)) {
+              return;
+            }
             startUpload(form);
           }).catch(function () {
             // 브라우저에서 PDF를 읽지 못하면 서버 사전 확인으로 넘긴다.
@@ -363,6 +418,11 @@
           return;
         }
         startUpload(form);
+        return;
+      }
+      if (form.id === 'urlForm') {
+        event.preventDefault();
+        startFetchUrl(form);
         return;
       }
       if (progress) { progress.classList.add('is-active'); }

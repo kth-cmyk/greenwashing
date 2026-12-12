@@ -389,39 +389,33 @@ def extract_pdf_bytes(raw, allow_ocr=True):
     text_pages = int(text_pages or 0)
     ocr_pages = int(info.get("ocr_pages") or 0)
 
-    # 사전 확인과 실제 추출 결과가 다를 때도 잘라서 처리하지 않고 차단한다.
+    # 용량 초과는 차단하고, 쪽수 초과는 앞부분만 분석한 뒤 경고로 남긴다.
     if info.get("method") == "text":
         if len(raw) > engine.MAX_PDF_BYTES:
             error = engine.pdf_size_error(True, len(raw))
-            raise InputError(error.code, error.message)
-        if total_pages > engine.MAX_PDF_PAGES:
-            error = engine.pdf_limit_error(True, total_pages)
             raise InputError(error.code, error.message)
     if info.get("method") == "ocr":
         if len(raw) > engine.MAX_SCAN_BYTES:
             error = engine.pdf_size_error(False, len(raw))
             raise InputError(error.code, error.message)
-        if total_pages > engine.MAX_OCR_PAGES:
-            error = engine.pdf_limit_error(False, total_pages)
-            raise InputError(error.code, error.message)
 
+    page_truncated = bool(total_pages > text_pages or (
+        info.get("method") == "ocr" and total_pages > ocr_pages))
     warnings = []
-    if total_pages > text_pages:
+    if page_truncated:
+        analyzed = ocr_pages if info.get("method") == "ocr" else text_pages
         warnings.append(
-            "PDF 전체 {}쪽 중 앞 {}쪽만 사용했습니다.".format(total_pages, text_pages))
+            "PDF 전체 {}쪽 중 앞 {}쪽만 분석했습니다. "
+            "나머지 쪽의 주장은 검증되지 않았습니다.".format(total_pages, analyzed))
     if info.get("method") == "ocr":
         warnings.append("스캔 PDF를 OCR로 읽었습니다. 인식 오류가 있을 수 있습니다.")
-        if total_pages > ocr_pages:
-            warnings.append(
-                "스캔 PDF 전체 {}쪽 중 OCR은 {}쪽까지만 처리했습니다.".format(
-                    total_pages, ocr_pages))
     if truncated:
         warnings.append("PDF 텍스트가 길어 앞 200,000자만 사용했습니다.")
     return {
         "text": text, "title": "", "method": info.get("method", "text"),
+        "page_texts": info.get("page_texts") or [],
         "pages": total_pages, "text_pages": text_pages, "ocr_pages": ocr_pages,
-        "page_truncated": bool(total_pages > text_pages or (
-            info.get("method") == "ocr" and total_pages > ocr_pages)),
+        "page_truncated": page_truncated,
         "chars": len(text), "truncated": truncated, "warnings": warnings,
     }
 

@@ -27,7 +27,10 @@ import html
 import io
 import re
 import sqlite3
+import threading
+import time
 import uuid
+from collections import deque
 
 from flask import Flask, request, jsonify
 from flask_cors import CORS
@@ -120,9 +123,11 @@ def run_verification(raw, filename="", content_type="", allow_ocr=True):
         return {"ok": False, "code": "no_text",
                 "message": "검증할 텍스트가 없습니다. file 또는 text를 보내세요."}
     job_control.raise_if_cancelled()
-    result = attach_ml_candidates(engine.verify_text(text), text)
+    result = attach_ml_candidates(
+        engine.verify_text(text, page_texts=info.get("page_texts")), text)
+    result["_text"] = text
     job_control.raise_if_cancelled()
-    extra = {key: value for key, value in info.items() if key != "text"}
+    extra = {key: value for key, value in info.items() if key not in ("text", "page_texts")}
     if extra:
         result["extract"] = extra
     return {"ok": True, "result": result}
@@ -219,28 +224,103 @@ def job_review_api(job_id):
     return jsonify(result)
 
 
+_FETCH_SEMAPHORE = threading.BoundedSemaphore(1)
+_FETCH_TIMES = {}
+_FETCH_RATE_LIMIT = 10
+_FETCH_RATE_WINDOW = 60
+
+
+def _fetch_client_key():
+    forwarded = (request.headers.get("X-Forwarded-For") or "").strip()
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.remote_addr or "unknown"
+
+
+def _fetch_rate_limited(key):
+    now = time.time()
+    dq = _FETCH_TIMES.setdefault(key, deque())
+    while dq and dq[0] <= now - _FETCH_RATE_WINDOW:
+        dq.popleft()
+    if len(_FETCH_TIMES) > 10000:
+        for stale in [k for k, v in _FETCH_TIMES.items()
+                      if not v or v[-1] <= now - _FETCH_RATE_WINDOW]:
+            _FETCH_TIMES.pop(stale, None)
+    if len(dq) >= _FETCH_RATE_LIMIT:
+        return True
+    dq.append(now)
+    return False
+
+
+@app.route("/api/jobs/<job_id>/rejudge", methods=["POST"])
+def job_rejudge_api(job_id):
+    """사용자가 선택한 제품으로 보관된 텍스트를 다시 판정한다."""
+    if not JOB_ID_RE.match(job_id):
+        return jsonify({"code": "bad_job_id", "error": "잘못된 작업 ID입니다."}), 400
+    data = request.get_json(silent=True) or {}
+    try:
+        product_id = int(data.get("product_id"))
+    except (TypeError, ValueError):
+        return jsonify({"code": "product_id_required",
+                        "error": "제품 ID가 필요합니다."}), 400
+    text = job_store.get_text(job_id)
+    if text is None:
+        return jsonify({"code": "text_expired",
+                        "error": "문서 텍스트가 없어 다시 판정할 수 없습니다. 파일을 다시 올려주세요."}), 404
+    db = engine.DB()
+    try:
+        row = db.con.execute(
+            "SELECT id FROM products WHERE id = ?", (product_id,)).fetchone()
+        if row is None:
+            return jsonify({"code": "product_not_found",
+                            "error": "선택한 제품을 찾을 수 없습니다."}), 404
+        result = attach_ml_candidates(
+            engine.verify_text(text, db=db, forced_product_id=product_id), text)
+    finally:
+        db.con.close()
+    result.pop("_text", None)
+    if not job_store.replace_result(job_id, result):
+        return jsonify({"code": "job_not_found",
+                        "error": "작업을 찾을 수 없습니다."}), 404
+    info = job_store.status(job_id) or {}
+    return jsonify({"job_id": job_id, "status": "done",
+                    "filename": info.get("filename", ""), "result": result})
+
+
 @app.route("/api/fetch-url", methods=["POST"])
 def fetch_url_api():
-    """사용자가 지정한 URL 1개만 읽는다. 링크 탐색은 하지 않는다."""
-    data = request.get_json(silent=True) or request.form
-    url = str(data.get("url") or "").strip()
-    if not url:
-        return jsonify({"code": "url_invalid", "error": "URL을 입력해 주세요."}), 400
-    job_id = request_job_id()
-    job_control.start(job_id)
+    """사용자가 지정한 URL 1개만 읽는다. 링크 탐색은 하지 않는다.
+
+    동시 실행은 1건으로 제한하고, 같은 클라이언트의 요청 빈도도 제한한다.
+    """
+    if not _FETCH_SEMAPHORE.acquire(blocking=False):
+        return jsonify({"code": "url_busy",
+                        "error": "다른 URL을 읽는 중입니다. 끝나거나 취소한 뒤 다시 시도해 주세요."}), 429
     try:
-        result = web_fetch.fetch_url(url)
-        job_control.raise_if_cancelled()
-        return jsonify(result)
-    except job_control.Cancelled:
-        return cancelled_response()
-    except web_fetch.WebFetchError as error:
-        return jsonify(error.as_dict()), error.status
-    except Exception as error:
-        return jsonify({"code": "url_error",
-                        "error": "페이지를 읽는 중 오류가 발생했습니다: {}".format(error)}), 500
+        if _fetch_rate_limited(_fetch_client_key()):
+            return jsonify({"code": "url_rate_limited",
+                            "error": "너무 자주 요청했습니다. 1분 후 다시 시도해 주세요."}), 429
+        data = request.get_json(silent=True) or request.form
+        url = str(data.get("url") or "").strip()
+        if not url:
+            return jsonify({"code": "url_invalid", "error": "URL을 입력해 주세요."}), 400
+        job_id = request_job_id()
+        job_control.start(job_id)
+        try:
+            result = web_fetch.fetch_url(url)
+            job_control.raise_if_cancelled()
+            return jsonify(result)
+        except job_control.Cancelled:
+            return cancelled_response()
+        except web_fetch.WebFetchError as error:
+            return jsonify(error.as_dict()), error.status
+        except Exception as error:
+            return jsonify({"code": "url_error",
+                            "error": "페이지를 읽는 중 오류가 발생했습니다: {}".format(error)}), 500
+        finally:
+            job_control.finish(job_id)
     finally:
-        job_control.finish(job_id)
+        _FETCH_SEMAPHORE.release()
 
 
 @app.route("/api/health", methods=["GET"])
@@ -266,9 +346,19 @@ def verify():
             return jsonify({"code": "no_text",
                             "error": "검증할 텍스트가 없습니다. file 또는 text를 보내세요."}), 400
         job_control.raise_if_cancelled()
-        result = attach_ml_candidates(engine.verify_text(text), text)
+        forced_raw = request.form.get("product_id") or (
+            (request.get_json(silent=True) or {}).get("product_id"))
+        try:
+            forced_id = int(forced_raw) if forced_raw else None
+        except (TypeError, ValueError):
+            forced_id = None
+        result = attach_ml_candidates(
+            engine.verify_text(
+                text, forced_product_id=forced_id,
+                page_texts=extra.get("page_texts") if extra else None), text)
         job_control.raise_if_cancelled()
         if extra:
+            extra = {k: v for k, v in extra.items() if k != "page_texts"}
             result["extract"] = extra
         return jsonify(result)
     except job_control.Cancelled:

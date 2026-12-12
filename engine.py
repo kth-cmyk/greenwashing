@@ -32,9 +32,12 @@ MATCH_THRESHOLD = 0.55   # 이 미만은 제품 일치로 인정하지 않고 '�
 
 # PDF 처리 한도 — NAS J1900/8GB 실측(2026-12-08, 2분 예산) 기준.
 # 텍스트 40쪽 77.9초 → 60쪽 약 100초, 스캔 OCR 200dpi 6쪽 97.1초 / 7쪽 126.6초.
+# OCR 렌더링은 400dpi를 쓴다: 200dpi에서는 한글 음절이 뭉개져 오류가 많고
+# (실측 CER 0.263 → 400dpi 0.188), NAS에서도 시간 증가는 약 13%뿐이다.
+# 스캔 쪽수는 30쪽까지 허용한다(24쪽 카탈로그 전체 처리). 수분이 걸릴 수 있어 취소 버튼을 쓴다.
 MAX_PDF_PAGES = 60
-MAX_OCR_PAGES = 6
-OCR_DPI = 200
+MAX_OCR_PAGES = 30
+OCR_DPI = 400
 MAX_PDF_BYTES = 50 * 1024 * 1024
 MAX_SCAN_BYTES = 30 * 1024 * 1024
 
@@ -46,6 +49,16 @@ def ocr_workers():
     except (TypeError, ValueError):
         value = 2
     return max(1, min(4, value))
+
+
+def _token_priority(token):
+    """제품 후보 토큰 정렬 기준: 한글 우선, 숫자 비중 높은 코드는 뒤로."""
+    cleaned = clean(token)
+    digit_ratio = sum(ch.isdigit() for ch in cleaned) / max(1, len(cleaned))
+    has_korean = any("\uac00" <= ch <= "\ud7a3" for ch in token)
+    return (0 if has_korean else 1,
+            1 if digit_ratio > 0.5 else 0,
+            -len(cleaned))
 
 
 class PdfLimitError(Exception):
@@ -85,10 +98,10 @@ def pdf_size_error(is_text, size_bytes):
 
 
 def check_pdf_limits(data):
-    """처리 전에 쪽수·용량과 텍스트/스캔 유형을 빠르게 확인한다.
+    """처리 전에 용량과 텍스트/스캔 유형을 빠르게 확인한다.
 
-    - 텍스트 PDF: MAX_PDF_PAGES / MAX_PDF_BYTES 초과 시 차단
-    - 스캔 PDF: MAX_OCR_PAGES / MAX_SCAN_BYTES 초과 시 차단
+    - 용량 초과는 차단한다 (텍스트 50MB / 스캔 30MB).
+    - 쪽수 초과는 차단하지 않고 앞부분만 분석한다 (호출부가 부분 분석을 경고).
     손상된 PDF는 여기서 막지 않고 기존 extract_pdf의 오류 안내로 넘긴다.
     """
     size = len(data)
@@ -123,14 +136,8 @@ def check_pdf_limits(data):
                 pass
         is_text = samples > 0 and text_pages * 2 > samples
 
-        if is_text:
-            if total > MAX_PDF_PAGES:
-                raise pdf_limit_error(True, total)
-        else:
-            if size > MAX_SCAN_BYTES:
-                raise pdf_size_error(False, size)
-            if total > MAX_OCR_PAGES:
-                raise pdf_limit_error(False, total)
+        if not is_text and size > MAX_SCAN_BYTES:
+            raise pdf_size_error(False, size)
     finally:
         doc.close()
 
@@ -165,20 +172,6 @@ CLAIM_RULES = [
      "항균·항곰팡이 주장", "항균·항곰팡이 시험성적서"),
     (r"재활용|재생원료|재생소재|리사이클|자원순환|순환경제|RECYCLED|RECYCLABLE|POST-?CONSUMER|CIRCULARECONOMY",
      "재활용 원료 사용 주장", "재활용 인증(GR)"),
-    (r"방수|방습|WATERPROOF|WATER-?REPELLENT",
-     "방수·방습 주장", "방수 및 방습 시험성적서"),
-    (r"단열|보온|열전도|INSULAT",
-     "단열·보온 주장", "열전도율 시험성적서"),
-    (r"흡음|차음|방음|SOUND-?ABSORB|ACOUSTIC",
-     "흡음·차음 주장", "흡음률 및 차음성능 시험성적서"),
-    (r"난연|불연|FLAME-?RETARD|NON-?COMBUST",
-     "난연·불연 주장", "난연 및 불연 성능 시험성적서"),
-    (r"내구|내후|DURAB|WEATHER-?RESIST",
-     "내구·내후 주장", "내구성 및 내후성 시험성적서"),
-    (r"경량|시공성|LIGHTWEIGHT|EASY-?INSTALL",
-     "경량·시공성 주장", "경량 및 시공성 시험성적서"),
-    (r"고강도|구조성|HIGH-?STRENGTH",
-     "고강도·구조성 주장", "강도 및 구조성 시험성적서"),
     (r"에너지절감|에너지효율|고효율|에너지성능|제로에너지|NZEB|ZEROENERGY|PASSIVEHOUSE|ENERGY-?SAVING|ENERGY-?EFFICIENT",
      "에너지 절감·고효율 주장", "에너지효율등급 또는 에너지 절감 시험성적서"),
     (r"절수|물절약|WATER-?SAVING",
@@ -261,17 +254,19 @@ def extract_pdf(data, max_pages=MAX_PDF_PAGES, ocr_max_pages=MAX_OCR_PAGES,
     text_per_page = len(text) / max(len(pages), 1)
     if text_per_page >= 20 or not allow_ocr:
         return {"text": text, "method": "text", "pages": total,
-                "text_pages": text_pages, "ocr_pages": 0}
+                "text_pages": text_pages, "ocr_pages": 0, "page_texts": pages}
 
     # 스캔 이미지 PDF → OCR 시도 (엔진 미설치 시 method="none")
     job_control.raise_if_cancelled()
-    ocr_text = _ocr_pdf_bytes(data, text_pages, ocr_max_pages, dpi)
-    if ocr_text is None or not ocr_text.strip():
+    ocr_parts = _ocr_pdf_bytes(data, text_pages, ocr_max_pages, dpi)
+    if not ocr_parts or not "".join(ocr_parts).strip():
         return {"text": text, "method": "none", "pages": total,
-                "text_pages": text_pages, "ocr_pages": 0}
-    return {"text": repair_doubled(ocr_text), "method": "ocr", "pages": total,
+                "text_pages": text_pages, "ocr_pages": 0, "page_texts": pages}
+    ocr_text = repair_doubled("\n".join(ocr_parts))
+    return {"text": ocr_text, "method": "ocr", "pages": total,
             "text_pages": text_pages,
-            "ocr_pages": min(total, max_pages, ocr_max_pages)}
+            "ocr_pages": min(total, max_pages, ocr_max_pages),
+            "page_texts": ocr_parts}
 
 
 def _ocr_pdf_bytes(data, sample_pages, ocr_max_pages, dpi):
@@ -315,7 +310,7 @@ def _ocr_pdf_bytes(data, sample_pages, ocr_max_pages, dpi):
             except Exception:
                 return None
             job_control.raise_if_cancelled(job_id)
-        return "\n".join(parts)
+        return parts
 
     from concurrent.futures import ThreadPoolExecutor
 
@@ -342,7 +337,7 @@ def _ocr_pdf_bytes(data, sample_pages, ocr_max_pages, dpi):
                 future.cancel()
             return None
     job_control.raise_if_cancelled(job_id)
-    return "\n".join(parts)
+    return parts
 
 
 def extract_pdf_text(data, max_pages=MAX_PDF_PAGES):
@@ -461,17 +456,22 @@ class DB:
         if not useful:
             useful = tokens
 
-        candidates = []
-        seen = set()
+        # 규격·숫자 코드 토큰이 앞을 채우면 실제 제품명 토큰이 후보에서 밀려난다.
+        useful.sort(key=_token_priority)
+
+        candidate_map = {}
+        candidate_order = []
 
         def collect(rows, token):
             for r in rows:
-                if r["id"] in seen:
-                    continue
-                seen.add(r["id"])
-                candidates.append((dict(r), token, clean(token)))
+                pid = r["id"]
+                if pid not in candidate_map:
+                    candidate_map[pid] = {"product": dict(r), "tokens": []}
+                    candidate_order.append(pid)
+                if token not in candidate_map[pid]["tokens"]:
+                    candidate_map[pid]["tokens"].append(token)
 
-        for tok in useful[:40]:
+        for tok in useful[:60]:
             t = clean(tok)
             if len(t) < 2:
                 continue
@@ -483,18 +483,27 @@ class DB:
                     "SELECT * FROM products WHERE name_match = ? LIMIT 1000",
                     (t,)).fetchall()
             collect(rows, tok)
-            if len(candidates) >= 800:
+            if len(candidate_order) >= 800:
                 break
 
         # 띄어쓰기로 나뉜 제품명은 2~3개 연속 단어를 묶어 다시 찾는다.
-        if len(candidates) < 200:
+        if len(candidate_order) < 200:
             words = re.findall(r"[가-힣A-Za-z0-9]{2,}", text)
             phrases = []
             for size in (3, 2):
                 for start in range(max(0, len(words) - size + 1)):
                     phrase = clean("".join(words[start:start + size]))
-                    if len(phrase) >= 4 and phrase not in phrases:
-                        phrases.append(phrase)
+                    if len(phrase) < 4 or phrase in phrases:
+                        continue
+                    digit_ratio = (
+                        sum(ch.isdigit() for ch in phrase) / max(1, len(phrase)))
+                    if digit_ratio > 0.5:
+                        continue
+                    phrases.append(phrase)
+            phrases.sort(
+                key=lambda p: (any(s in p for s in _COMPANY_SUFFIXES) or "관" in p[-2:],
+                               len(p)),
+                reverse=True)
             for phrase in phrases[:80]:
                 rows = self.con.execute(
                     "SELECT * FROM products WHERE name_match LIKE ? LIMIT 20",
@@ -504,7 +513,8 @@ class DB:
         # 업체명으로도 후보를 찾아, 짧거나 흔한 제품명의 누락을 줄인다.
         company_tokens = sorted(
             {token for token in re.findall(r"[가-힣A-Za-z0-9]{3,}", text)},
-            key=len, reverse=True)[:8]
+            key=lambda t: (0 if any(s in t for s in _COMPANY_SUFFIXES) else 1,
+                           _token_priority(t)))[:12]
         for token in company_tokens:
             t = clean(token)
             rows = self.con.execute(
@@ -512,24 +522,99 @@ class DB:
                 ("%" + t + "%",)).fetchall()
             collect(rows, token)
 
+        # 문서에 업체명이 그대로 있으면 그 업체 제품도 후보에 넣는다.
+        seeded_before = set(candidate_map)
+        for company_clean in _companies_in_text(self, flat):
+            rows = self.con.execute(
+                "SELECT * FROM products WHERE company_match = ? LIMIT 30",
+                (company_clean,)).fetchall()
+            collect(rows, company_clean)
+        seeded_new = set(candidate_map) - seeded_before
+
         scored = []
-        for product, tok, t in candidates:
-            score, reasons, context = self._candidate_score(product, flat, t)
-            if score > 0:
+        for pid in candidate_order:
+            entry = candidate_map[pid]
+            product = entry["product"]
+            company_clean = clean(product.get("company_match") or "")
+            name_clean = clean(product.get("name_match") or "")
+            best_score = 0
+            best_reasons = []
+            best_context = False
+            best_query = ""
+            def _score_token(tok):
+                t = clean(tok)
+                score, reasons, context = self._candidate_score(product, flat, t)
+                if score <= 0:
+                    return 0, reasons, context
+                # 업체명 토큰만으로는 특정 제품을 확정하지 않는다. 제품명 전체가
+                # 문서에 있거나 모델명이 맞는 경우가 아니면 임계값 아래로 낮춘다.
+                token_is_company = bool(t) and (
+                    t in company_clean or company_clean in t)
+                if (token_is_company and name_clean not in flat
+                        and "모델명 일치" not in reasons):
+                    score = min(score, threshold - 0.01)
+                return score, reasons, context
+
+            trial_tokens = entry["tokens"][:1]
+            first_score = _score_token(trial_tokens[0])[0] if trial_tokens else 0
+            # 업체명으로 새로 들어온 후보와 첫 토큰 점수가 0인 후보만
+            # 제품명 토큰으로 다시 점수를 매긴다. (동종 변형 선택을 흐리지 않기 위해)
+            if pid in seeded_new or first_score == 0:
+                extra_tokens = []
+                for tok2 in tokens:
+                    ct2 = clean(tok2)
+                    if len(ct2) >= 4 and ct2 in name_clean and tok2 not in entry["tokens"]:
+                        extra_tokens.append(tok2)
+                        if len(extra_tokens) >= 3:
+                            break
+                trial_tokens = entry["tokens"] + extra_tokens
+            for tok in trial_tokens:
+                score, reasons, context = _score_token(tok)
+                if score <= 0:
+                    continue
+                if score > best_score:
+                    best_score = score
+                    best_reasons = reasons
+                    best_context = context
+                    best_query = tok
+            if best_score > 0:
                 scored.append({
-                    "product": product, "query": tok, "match_score": score,
-                    "reasons": reasons, "context": context,
-                    "company_hit": "업체명 일치" in reasons,
-                    "model_hit": "모델명 일치" in reasons,
+                    "product": product, "query": best_query,
+                    "match_score": best_score,
+                    "reasons": best_reasons, "context": best_context,
+                    "company_hit": "업체명 일치" in best_reasons,
+                    "model_hit": "모델명 일치" in best_reasons,
                 })
         if not scored:
             return None, None
 
+        # 업체명/모델명이 문서에 있고 점수가 임계값 이상인 후보를 이름만 맞는 후보보다 우선한다.
         scored.sort(key=lambda x: (
+            bool((x["company_hit"] or x["model_hit"])
+                 and x["match_score"] >= threshold),
             x["match_score"],
             len(clean(x["product"].get("name_match") or "")),
             x["product"].get("n_sources") or 0,
         ), reverse=True)
+        candidates = []
+        seen_ids = set()
+        for item in scored:
+            pid = item["product"].get("id")
+            if pid in seen_ids:
+                continue
+            seen_ids.add(pid)
+            candidates.append({
+                "id": pid,
+                "name": item["product"].get("name"),
+                "company": item["product"].get("company"),
+                "category": item["product"].get("category"),
+                "score": round(item["match_score"], 3),
+                "company_hit": bool(item["company_hit"]),
+                "model_hit": bool(item["model_hit"]),
+            })
+            if len(candidates) >= 5:
+                break
+
         top = scored[0]
         same_name = [
             x for x in scored
@@ -554,12 +639,14 @@ class DB:
                 "product": top["product"], "query": top["query"],
                 "match_score": round(top["match_score"], 3),
                 "ambiguous": True, "candidate_count": len(companies),
+                "candidates": candidates,
             }
 
         best = {
             "product": top["product"], "query": top["query"],
             "match_score": round(top["match_score"], 3),
             "ambiguous": False, "reasons": top["reasons"],
+            "candidates": candidates,
         }
         if best["match_score"] >= threshold:
             return best, None
@@ -567,6 +654,7 @@ class DB:
             "product": top["product"], "query": top["query"],
             "match_score": best["match_score"], "ambiguous": False,
             "candidate_count": len(companies),
+            "candidates": candidates,
         }
 
     def product_certs(self, pid):
@@ -818,34 +906,448 @@ def judge_claims(claims, certs, product_found, as_of=None):
     return results
 
 
-def verify_text(text, db=None):
+_COMPANY_SUFFIXES = ("콘크리트", "산업", "기업", "건재", "소재", "화학", "페인트", "글라스", "시멘트")
+_COMPANY_CORES_CACHE = None
+
+
+def _jamo_seq(token):
+    seq = []
+    for ch in token:
+        code = ord(ch)
+        if 0xAC00 <= code <= 0xD7A3:
+            s = code - 0xAC00
+            seq.append(s // 588)
+            seq.append(100 + (s % 588) // 28)
+            seq.append(200 + (s % 28))
+        else:
+            seq.append(1000 + code)
+    return seq
+
+
+def _jamo_distance(a, b):
+    ja, jb = _jamo_seq(a), _jamo_seq(b)
+    if abs(len(ja) - len(jb)) > 6:
+        return 99
+    prev = list(range(len(jb) + 1))
+    for i, ca in enumerate(ja, 1):
+        cur = [i]
+        for j, cb in enumerate(jb, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1]
+
+
+_COMPANY_MATCHES_CACHE = None
+
+
+def _companies_in_text(db, flat):
+    """본문에 그대로 등장하는 DB 업체명(company_match) 목록."""
+    global _COMPANY_MATCHES_CACHE
+    if _COMPANY_MATCHES_CACHE is None:
+        try:
+            rows = db.con.execute(
+                "SELECT DISTINCT company_match FROM products").fetchall()
+            _COMPANY_MATCHES_CACHE = [
+                r[0] for r in rows if r[0] and len(r[0]) >= 4]
+        except Exception:
+            return []
+    found = [c for c in _COMPANY_MATCHES_CACHE if c in flat]
+    found.sort(key=len, reverse=True)
+    return found[:5]
+
+
+def _company_cores(db):
+    """DB에 있는 업체명 핵심어(접미사 앞부분) 집합. 예: 토암콘크리트 -> 토암."""
+    global _COMPANY_CORES_CACHE
+    if _COMPANY_CORES_CACHE is not None:
+        return _COMPANY_CORES_CACHE
+    cores = set()
+    try:
+        rows = db.con.execute("SELECT DISTINCT company FROM products").fetchall()
+    except Exception:
+        return cores
+    for row in rows:
+        for token in re.findall(r"[가-힣A-Za-z0-9]+", row[0] or ""):
+            for suffix in _COMPANY_SUFFIXES:
+                if token.endswith(suffix) and len(token) > len(suffix) + 1:
+                    cores.add(token[:-len(suffix)])
+    _COMPANY_CORES_CACHE = cores
+    return cores
+
+
+def correct_ocr_text(text, db=None):
+    """OCR에서 반복되는 체계적 오독을 교정한다.
+
+    - 흔한 혼동: 샘산 -> 생산, 생산탄 -> 생산한
+    - 업체명: DB에 있는 업체 핵심어와 자모 거리 1~2 이내로 가깝고 유일한 경우만 교체
+      예: 쥐토맘콘크리트 -> (주)토암콘크리트 계열의 토암콘크리트
+    """
+    if not text:
+        return text
+    text = text.replace("샘산", "생산").replace("생산탄", "생산한")
+    if db is None:
+        return text
+    cores = _company_cores(db)
+    if not cores:
+        return text
+    suffix_alt = "|".join(_COMPANY_SUFFIXES)
+    pattern = re.compile(
+        r"([가-힣]{2,})((?:%s)(?:는|가|의|은|이|을|를|와|과)?)(?![가-힣])" % suffix_alt)
+
+    def repl(match):
+        core, rest = match.group(1), match.group(2)
+        normalized = re.sub(r"^쥐", "", core) if len(core) > 2 else core
+        if normalized in cores:
+            return match.group(0)
+        limit = 1 if len(normalized) <= 3 else 2
+        best = None
+        best_dist = None
+        tie = False
+        for cand in cores:
+            if abs(len(cand) - len(normalized)) > 1:
+                continue
+            dist = _jamo_distance(normalized, cand)
+            if best_dist is None or dist < best_dist:
+                best, best_dist, tie = cand, dist, False
+            elif dist == best_dist:
+                tie = True
+        if best is None or tie or best_dist > limit:
+            return match.group(0)
+        prefix = core[:len(core) - len(normalized)]
+        return prefix + best + rest
+
+    return pattern.sub(repl, text)
+
+
+def _cert_number_strong(text, no):
+    """인증번호로 제품을 특정해도 될 만큼 근거가 강한 번호인지 확인한다.
+
+    일반 숫자(가격·규격·전화번호 등)는 강한 번호로 보지 않는다.
+    강한 경우: 연도-번호형(2025-776), GR/HB 접두사형, 또는 '인증번호'처럼
+    라벨이 가까이 붙어 있는 경우.
+    """
+    compact = re.sub(r"\s+", "", no or "").upper()
+    if re.fullmatch(r"(?:19|20)\d{2}-\d{3,4}", compact):
+        return True
+    if re.fullmatch(r"GR\d{5,}", compact):
+        return True
+    if re.fullmatch(r"HB\d{4}[A-Z]\d{2}-\d{2}", compact):
+        return True
+    haystack = text or ""
+    variants = {no, compact, (no or "").replace("-", ""), (no or "").replace("-", " ")}
+    upper = haystack.upper()
+    for variant in variants:
+        if not variant:
+            continue
+        needle = variant.upper()
+        idx = upper.find(needle)
+        while idx >= 0:
+            before = upper[max(0, idx - 40):idx]
+            if any(k in before for k in ("인증번호", "CERT", "환경성적표지", "저탄소", "HB", "GR")):
+                return True
+            idx = upper.find(needle, idx + 1)
+    return False
+
+
+def _cert_items(certs):
+    items = []
+    for cert in certs or []:
+        item = {k: cert.get(k) for k in
+                ("scheme", "cert_no", "cert_start", "cert_end", "cert_reason",
+                 "cert_type", "status", "cancel_date", "cancel_reason", "cancel_source")}
+        item.update(taxonomy.classify_scheme(
+            cert.get("scheme"), cert.get("cert_type"), cert.get("cert_reason")))
+        items.append(item)
+    return items
+
+
+def _grade_from_counts(confirm, caution, warning, unknown):
+    if warning > 0:
+        return "경고"
+    if caution > 0:
+        return "주의"
+    if unknown > 0:
+        return "판정 불가"
+    if confirm > 0:
+        return "정상"
+    return "판정 불가"
+
+
+def _identify_page_product(page_text, candidates, db):
+    """한 쪽의 텍스트로 제품을 식별한다. 확실하지 않으면 None (이전 제품 유지)."""
+    flat = clean(page_text)
+    if not flat:
+        return None
+    tokens = sorted(set(re.findall(r"[가-힣A-Za-z0-9]{2,}", page_text)),
+                    key=_token_priority)[:60]
+    scored = []
+    for product in candidates:
+        name_clean = clean(product.get("name_match") or "")
+        company_clean = clean(product.get("company_match") or "")
+        relevant = [t for t in tokens if clean(t) and clean(t) in name_clean][:3]
+        if name_clean in flat and not relevant and tokens:
+            relevant = tokens[:1]
+        best = 0
+        best_reasons = []
+        for tok in relevant:
+            t = clean(tok)
+            score, reasons, _ctx = db._candidate_score(product, flat, t)
+            if score <= 0:
+                continue
+            token_is_company = bool(t) and (
+                t in company_clean or company_clean in t)
+            if (token_is_company and name_clean not in flat
+                    and "모델명 일치" not in reasons):
+                score = min(score, MATCH_THRESHOLD - 0.01)
+            if score > best:
+                best = score
+                best_reasons = reasons
+        if best > 0:
+            scored.append((best, product, best_reasons))
+    if not scored:
+        return None
+    scored.sort(key=lambda x: (
+        bool((("업체명 일치" in x[2] or "모델명 일치" in x[2])
+              and x[0] >= MATCH_THRESHOLD)),
+        x[0],
+        len(clean(x[1].get("name_match") or "")),
+    ), reverse=True)
+    top_score, top_product, top_reasons = scored[0]
+    if top_score < MATCH_THRESHOLD:
+        return None
+    if len(scored) > 1 and scored[1][0] >= top_score - 0.01:
+        second_product = scored[1][1]
+        if clean(second_product.get("name_match")) != clean(top_product.get("name_match")):
+            top_hit = "업체명 일치" in top_reasons or "모델명 일치" in top_reasons
+            second_reasons = scored[1][2]
+            second_hit = ("업체명 일치" in second_reasons
+                          or "모델명 일치" in second_reasons)
+            if not (top_hit and not second_hit):
+                return None
+    return top_product.get("id")
+
+
+def _verify_multi(text, page_texts, db, as_of, language):
+    """쪽별 제품을 추적해 제품 그룹마다 판정한다. 식별 제품이 2개 미만이면 None."""
+    flat = clean(text)
+    companies = _companies_in_text(db, flat)
+    if not companies:
+        return None
+    placeholders = ",".join("?" for _ in companies)
+    rows = db.con.execute(
+        "SELECT * FROM products WHERE company_match IN (%s)" % placeholders,
+        companies).fetchall()
+    if not rows:
+        return None
+    doc_tokens = set()
+    for page_text in page_texts:
+        for tok in re.findall(r"[가-힣A-Za-z0-9]{2,}", page_text):
+            cleaned = clean(tok)
+            if len(cleaned) >= 4:
+                doc_tokens.add(cleaned)
+    candidates = []
+    for row in rows:
+        product = dict(row)
+        name_clean = clean(product.get("name_match") or "")
+        if name_clean in flat or any(tok in name_clean for tok in doc_tokens):
+            candidates.append(product)
+    if not candidates:
+        return None
+
+    page_product = []
+    current = None
+    for page_text in page_texts:
+        pid = _identify_page_product(page_text, candidates, db)
+        if pid is not None:
+            current = pid
+        page_product.append(current)
+    identified = {pid for pid in page_product if pid is not None}
+    if len(identified) < 2:
+        return None
+
+    by_id = {p["id"]: p for p in candidates}
+    groups = []
+    group_by_key = {}
+    for index, pid in enumerate(page_product):
+        if pid not in group_by_key:
+            group = {"product_id": pid, "pages": [], "texts": []}
+            group_by_key[pid] = group
+            groups.append(group)
+        group_by_key[pid]["pages"].append(index + 1)
+        group_by_key[pid]["texts"].append(page_texts[index])
+
+    products_out = []
+    all_claims = []
+    for group in groups:
+        pid = group["product_id"]
+        product = by_id.get(pid) if pid is not None else None
+        certs = []
+        if product is not None:
+            certs = db.product_certs(pid)
+            seen_ids = {c.get("id") for c in certs}
+            seen_keys = {(c.get("scheme"), c.get("cert_no"), c.get("cert_end")) for c in certs}
+            for cert in db.related_certs(product):
+                key = (cert.get("scheme"), cert.get("cert_no"), cert.get("cert_end"))
+                if cert.get("id") in seen_ids or key in seen_keys:
+                    continue
+                certs.append(cert)
+                seen_ids.add(cert.get("id"))
+                seen_keys.add(key)
+        group_text = "\n".join(group["texts"])
+        verdicts = judge_claims(
+            extract_claims(group_text), certs, product is not None, as_of=as_of)
+        for verdict in verdicts:
+            verdict["product_id"] = pid
+            verdict["product_name"] = product.get("name") if product else None
+            verdict["product_company"] = product.get("company") if product else None
+            all_claims.append(verdict)
+        confirm = sum(1 for v in verdicts if v["verdict"] == "확인")
+        caution = sum(1 for v in verdicts if v["verdict"] == "주의")
+        warning = sum(1 for v in verdicts if v["verdict"] == "경고")
+        unknown = sum(1 for v in verdicts if v["verdict"] == "판정 불가")
+        products_out.append({
+            "product": ({
+                "id": product.get("id"), "name": product.get("name"),
+                "company": product.get("company"), "category": product.get("category"),
+                "category_group": product.get("category_group"),
+                "purpose": product.get("purpose"), "model": product.get("model"),
+                "spec": product.get("spec"),
+            } if product else None),
+            "pages": group["pages"],
+            "claims": verdicts,
+            "certs": _cert_items(certs),
+            "summary": {
+                "확인": confirm, "주의": caution, "경고": warning,
+                "판정 불가": unknown,
+                "등급": _grade_from_counts(confirm, caution, warning, unknown),
+            },
+        })
+
+    total_confirm = sum(1 for v in all_claims if v["verdict"] == "확인")
+    total_caution = sum(1 for v in all_claims if v["verdict"] == "주의")
+    total_warning = sum(1 for v in all_claims if v["verdict"] == "경고")
+    total_unknown = sum(1 for v in all_claims if v["verdict"] == "판정 불가")
+    representative = next((g["product"] for g in products_out if g["product"]), None)
+    rep_certs = []
+    for group in products_out:
+        if group["product"] is not None:
+            rep_certs = group["certs"]
+            break
+    attribute_counts = Counter(
+        attribute for verdict in all_claims for attribute in verdict.get("attributes", []))
+    return {
+        "as_of": as_of,
+        "language": language,
+        "language_label": LANGUAGE_LABEL.get(language, language),
+        "char_count": len(text),
+        "multi_product": True,
+        "products": products_out,
+        "product": {
+            "found": representative is not None,
+            "id": representative.get("id") if representative else None,
+            "name": representative.get("name") if representative else None,
+            "company": representative.get("company") if representative else None,
+            "category": representative.get("category") if representative else None,
+            "match_score": None,
+            "match_reasons": ["다제품 문서 (페이지별 판정)"] if representative else [],
+            "forced": False,
+            "candidates": [],
+            "partial": None,
+        },
+        "certs": rep_certs,
+        "extracted_cert_numbers": [],
+        "cert_number_verified": False,
+        "claims": all_claims,
+        "attribute_summary": [
+            {"attribute": attribute, "count": count}
+            for attribute, count in attribute_counts.most_common()
+        ],
+        "summary": {
+            "확인": total_confirm, "주의": total_caution, "경고": total_warning,
+            "판정 불가": total_unknown,
+            "등급": _grade_from_counts(
+                total_confirm, total_caution, total_warning, total_unknown),
+        },
+        "prices": db.product_prices(representative["id"])[:3] if representative else [],
+        "carbon": db.product_carbon(representative["id"])[:3] if representative else [],
+    }
+
+
+def verify_text(text, db=None, forced_product_id=None, page_texts=None):
     """카탈로그 텍스트 1건을 검증하고 결과 dict를 돌려준다."""
     own_db = db is None
     if db is None:
         db = DB()
 
     as_of = today()
-    text = repair_doubled(str(text))
+    text = correct_ocr_text(repair_doubled(str(text)), db)
     language = detect_language(text)
 
-    # 1) 제품 식별
-    best, partial = db.find_product(text)
+    if not forced_product_id and page_texts and len(page_texts) > 1:
+        corrected_pages = [
+            correct_ocr_text(repair_doubled(str(p)), db) for p in page_texts]
+        multi = _verify_multi(text, corrected_pages, db, as_of, language)
+        if multi is not None:
+            if own_db:
+                db.con.close()
+            return multi
+
+    # 1) 제품 식별. 사용자가 후보를 선택한 경우 그 제품을 그대로 쓴다.
+    forced_applied = False
+    best = None
+    partial = None
     product = None
     certs = []
-    if best:
-        product = best["product"]
-        certs = db.product_certs(product["id"])
+    if forced_product_id:
+        try:
+            forced_id = int(forced_product_id)
+        except (TypeError, ValueError):
+            forced_id = None
+        row = None
+        if forced_id:
+            row = db.con.execute(
+                "SELECT * FROM products WHERE id = ?", (forced_id,)).fetchone()
+        if row is not None:
+            product = dict(row)
+            certs = db.product_certs(product["id"])
+            best = {"product": product, "query": "", "match_score": 1.0,
+                    "ambiguous": False, "reasons": ["사용자 선택 제품"],
+                    "candidates": []}
+            forced_applied = True
+    if not forced_applied:
+        best, partial = db.find_product(text)
+        if best:
+            product = best["product"]
+            certs = db.product_certs(product["id"])
 
-    # 2) 인증번호 직접 언급 확인
+    # 2) 인증번호 직접 언급 확인.
+    # 일반 숫자(가격·규격 등)가 다른 제품의 인증번호와 우연히 겹쳐 엉뚱한 제품을
+    # 특정하지 않도록, 제품 특정은 강한 번호만 허용하고 부분 후보와도 어긋나지 않아야 한다.
     cert_nos = extract_cert_numbers(text)
     cert_no_hit = None
     for no in cert_nos:
         hit = db.find_by_cert_no(no)
-        if hit:
+        if not hit:
+            continue
+        if product is None:
+            if not _cert_number_strong(text, no):
+                continue
+            if partial and partial.get("match_score", 0) >= 0.5:
+                pp = partial["product"]
+                consistent = (
+                    hit.get("id") == pp.get("id")
+                    or clean(hit.get("name")) == clean(pp.get("name"))
+                    or db.same_company_family(hit.get("company"), pp.get("company")))
+                if not consistent:
+                    continue
             cert_no_hit = hit
-            if product is None:
-                product = hit
-                certs = db.product_certs(hit["id"])
+            product = hit
+            certs = db.product_certs(hit["id"])
+            break
+        hit_values = cfg.lookup_values(no)
+        if hit.get("id") == product.get("id") or any(
+                cfg.lookup_values(c.get("cert_no") or "") & hit_values for c in certs):
+            cert_no_hit = hit
             break
 
     # 같은 제품명의 공장별 레코드에 있는 인증도 근거로 합친다.
@@ -880,14 +1382,36 @@ def verify_text(text, db=None):
     else:
         grade = "판정 불가"
 
-    cert_items = []
-    for cert in certs:
-        item = {k: cert.get(k) for k in
-                ("scheme", "cert_no", "cert_start", "cert_end", "cert_reason",
-                 "cert_type", "status", "cancel_date", "cancel_reason", "cancel_source")}
-        item.update(taxonomy.classify_scheme(
-            cert.get("scheme"), cert.get("cert_type"), cert.get("cert_reason")))
-        cert_items.append(item)
+    cert_items = _cert_items(certs)
+
+    partial_out = None
+    if partial:
+        pp = partial["product"]
+        pp_items = []
+        for cert in db.product_certs(pp["id"]):
+            item = {k: cert.get(k) for k in
+                    ("scheme", "cert_no", "cert_start", "cert_end", "cert_reason",
+                     "cert_type", "status", "cancel_date", "cancel_reason", "cancel_source")}
+            item.update(taxonomy.classify_scheme(
+                cert.get("scheme"), cert.get("cert_type"), cert.get("cert_reason")))
+            pp_items.append(item)
+        partial_out = {
+            "name": pp.get("name"),
+            "company": pp.get("company"),
+            "score": partial["match_score"],
+            "ambiguous": partial.get("ambiguous", False),
+            "candidate_count": partial.get("candidate_count", 0),
+            "id": pp.get("id"),
+            "category": pp.get("category"),
+            "category_group": pp.get("category_group"),
+            "purpose": pp.get("purpose"),
+            "model": pp.get("model"),
+            "spec": pp.get("spec"),
+            "certs": pp_items,
+            "carbon": db.product_carbon(pp["id"])[:3],
+            "prices": db.product_prices(pp["id"])[:3],
+            "candidates": partial.get("candidates", []),
+        }
 
     attribute_counts = Counter(
         attribute for verdict in verdicts for attribute in verdict.get("attributes", [])
@@ -910,13 +1434,10 @@ def verify_text(text, db=None):
             "category": product["category"] if product else None,
             "match_score": best["match_score"] if best else None,
             "match_reasons": best.get("reasons", []) if best else [],
-            "partial": ({
-                "name": partial["product"]["name"],
-                "company": partial["product"].get("company"),
-                "score": partial["match_score"],
-                "ambiguous": partial.get("ambiguous", False),
-                "candidate_count": partial.get("candidate_count", 0),
-            } if partial else None),
+            "forced": forced_applied,
+            "candidates": (best.get("candidates") if best else
+                           (partial.get("candidates") if partial else [])),
+            "partial": partial_out,
         },
         "certs": cert_items,
         "extracted_cert_numbers": cert_nos,

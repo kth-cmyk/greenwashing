@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="theme-color" content="#07301F">
     <title>그린워싱 위험 신호 검증 시스템</title>
-    <link rel="stylesheet" th:href="@{/css/ink/tokens.css}">
-    <link rel="stylesheet" th:href="@{/css/ink/components.css}">
+    <link rel="stylesheet" th:href="@{/css/ink/tokens.css(v='20261212h')}">
+    <link rel="stylesheet" th:href="@{/css/ink/components.css(v='20261212h')}">
 </head>
 <body>
 
@@ -63,7 +63,7 @@
             <p class="note">문서에서 환경 관련 주장을 추출하고, 공식 인증·가격·탄소 정보와 대조합니다.</p>
         </div>
 
-        <div class="grid-2">
+        <div class="grid-2 grid-2--match">
             <form method="post" action="/verify" enctype="multipart/form-data" class="card" id="uploadForm">
                 <div class="card__head">
                     <div>
@@ -85,7 +85,7 @@
                         </svg>
                     </span>
                     <span class="dropzone__title">파일을 끌어다 놓으세요</span>
-                    <span class="dropzone__meta">클릭해서 선택 · 최대 120MB · 텍스트 PDF 60쪽/50MB · 스캔 OCR 6쪽/30MB</span>
+                    <span class="dropzone__meta">클릭해서 선택 · 최대 120MB · 텍스트 PDF 60쪽/50MB · 스캔 OCR 30쪽/30MB (초과 시 앞부분만 분석)</span>
                     <span class="dropzone__file" id="fileName" hidden></span>
                 </label>
                 <p class="banner banner--notice" id="fileWarning" role="alert" hidden></p>
@@ -93,7 +93,7 @@
                 <label class="check">
                     <input class="sr-only" type="checkbox" name="ocr" checked>
                     <span class="check__box" aria-hidden="true"></span>
-                    <span>스캔 이미지 PDF는 OCR로 텍스트 추출 <span class="muted">(최대 6쪽·30MB · 초과 시 업로드 차단)</span></span>
+                    <span>스캔 이미지 PDF는 OCR로 텍스트 추출 <span class="muted">(최대 30쪽·30MB · 초과 시 앞 30쪽만 분석)</span></span>
                 </label>
 
                 <div class="form-actions">
@@ -127,11 +127,28 @@
             </form>
         </div>
 
+        <ol class="flow-steps" aria-label="URL 검증 순서">
+            <li class="flow-steps__item" th:classappend="${fetched == null} ? 'is-active' : 'is-done'">
+                <span class="flow-steps__num" th:text="${fetched != null} ? '✓' : '1'">1</span>
+                <span>주소 입력 후 <b>불러오기</b></span>
+            </li>
+            <li class="flow-steps__arrow" aria-hidden="true">→</li>
+            <li class="flow-steps__item" th:classappend="${fetched != null} ? 'is-done' : ''">
+                <span class="flow-steps__num" th:text="${fetched != null} ? '✓' : '2'">2</span>
+                <span>오른쪽 미리보기 확인</span>
+            </li>
+            <li class="flow-steps__arrow" aria-hidden="true">→</li>
+            <li class="flow-steps__item" th:classappend="${fetched != null} ? 'is-active' : ''">
+                <span class="flow-steps__num">3</span>
+                <span><b>이 텍스트로 검증</b> 클릭</span>
+            </li>
+        </ol>
+
         <div class="grid-2" style="margin-top: 18px;">
             <form method="post" action="/fetch-url" class="card" id="urlForm">
                 <div class="card__head">
                     <div>
-                        <p class="eyebrow">URL</p>
+                        <p class="eyebrow">URL · 1단계</p>
                         <h3>카탈로그 페이지 불러오기</h3>
                     </div>
                     <span class="hint">정확한 1개 주소</span>
@@ -149,31 +166,33 @@
                     <span class="hint">링크 탐색 없음</span>
                 </div>
                 <p class="footnote">
-                    주소 1개만 읽습니다. 페이지 안의 다른 링크나 PDF 링크는 따라가지 않습니다.
+                    주소 1개만 읽습니다. 페이지에 카탈로그 다운로드(PDF/ZIP)가 있으면 그 파일까지 읽고,
+                    없으면 이미지 뷰어를 OCR로 읽습니다.
                     PDF·DOCX·XLSX·이미지 주소를 직접 넣으면 그 파일만 읽습니다.
                 </p>
             </form>
 
-            <div class="card" th:if="${fetched != null}">
+            <div class="card fetch-preview" th:if="${fetched != null}">
                 <div class="card__head">
                     <div>
-                        <p class="eyebrow">Preview</p>
-                        <h3 th:text="${fetched['title'] != null and fetched['title'] != '' ? fetched['title'] : '불러온 페이지'}">불러온 페이지</h3>
+                        <p class="eyebrow">Preview · 2단계</p>
+                        <h3 class="fetch-preview__title" th:text="${fetched['title'] != null and fetched['title'] != '' ? fetched['title'] : '불러온 페이지'}">불러온 페이지</h3>
                     </div>
                     <span class="hint" th:text="${fetched['method']} + ' · ' + ${fetched['chars']} + '자'">html · 0자</span>
                 </div>
 
-                <p class="footnote">
+                <p class="footnote fetch-url">
                     <a th:href="${fetched['final_url']}" th:text="${fetched['final_url']}"
                        target="_blank" rel="noreferrer">원문 주소</a>
                 </p>
                 <p class="footnote" th:each="w : ${fetched['warnings']}" th:text="${w}"></p>
+                <p class="footnote">본문을 확인한 뒤 아래 <b>이 텍스트로 검증</b> 버튼을 누르세요.</p>
 
                 <form method="post" action="/verify-text">
                     <input type="hidden" name="source" th:value="${fetched['final_url']}">
                     <label class="field">
                         <span class="field__label">추출된 텍스트</span>
-                        <textarea name="text" rows="12" required th:text="${fetched['text']}"></textarea>
+                        <textarea class="fetch-text" name="text" rows="12" required th:text="${fetched['text']}"></textarea>
                     </label>
                     <div class="form-actions">
                         <button type="submit" class="btn">이 텍스트로 검증</button>
@@ -181,15 +200,15 @@
                 </form>
             </div>
 
-            <div class="card" th:if="${fetched == null}">
+            <div class="card fetch-preview" th:if="${fetched == null}">
                 <div class="card__head">
                     <div>
-                        <p class="eyebrow">Preview</p>
+                        <p class="eyebrow">Preview · 2단계</p>
                         <h3>불러온 텍스트</h3>
                     </div>
                     <span class="hint">미리보기</span>
                 </div>
-                <p class="footnote">URL을 불러오면 여기에 본문이 표시됩니다. 내용을 확인한 뒤 검증하세요.</p>
+                <p class="footnote">왼쪽에서 불러오기를 누르면 여기에 본문이 표시됩니다. 내용을 확인한 뒤 검증하세요.</p>
             </div>
         </div>
 
@@ -517,6 +536,6 @@
 </div>
 
 <script th:src="@{/js/pdf.min.js}"></script>
-<script th:src="@{/js/ink.js}"></script>
+<script th:src="@{/js/ink.js(v='20261212d')}"></script>
 </body>
 </html>

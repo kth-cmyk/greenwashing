@@ -164,12 +164,23 @@ public class PythonApiService {
 
     /** 사용자가 지정한 URL 1개에서 검증 텍스트를 가져온다. */
     public Map<String, Object> fetchUrl(String url) throws Exception {
+        return fetchUrl(url, null, null);
+    }
+
+    /** jobId와 클라이언트 IP를 Python에 전달해 취소·빈도 제한에 쓴다. */
+    public Map<String, Object> fetchUrl(String url, String jobId, String clientIp) throws Exception {
         String json = mapper.writeValueAsString(Map.of("url", url));
-        HttpRequest request = HttpRequest.newBuilder()
+        HttpRequest.Builder builder = HttpRequest.newBuilder()
                 .uri(URI.create(baseUrl + "/api/fetch-url"))
                 .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8))
-                .build();
+                .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8));
+        if (jobId != null && !jobId.isBlank()) {
+            builder.header("X-Job-Id", jobId);
+        }
+        if (clientIp != null && !clientIp.isBlank()) {
+            builder.header("X-Forwarded-For", clientIp);
+        }
+        HttpRequest request = builder.build();
         HttpResponse<String> res = http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         return readResponse(res, "URL 읽기");
     }
@@ -199,9 +210,32 @@ public class PythonApiService {
         return "application/octet-stream";
     }
 
+    /** 선택한 제품으로 완료된 작업을 다시 판정한다. */
+    public Map<String, Object> rejudgeJob(String jobId, String productId) throws Exception {
+        String encoded = URLEncoder.encode(jobId == null ? "" : jobId, StandardCharsets.UTF_8);
+        String json = mapper.writeValueAsString(Map.of("product_id", productId));
+        HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(baseUrl + "/api/jobs/" + encoded + "/rejudge"))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8))
+                .build();
+        HttpResponse<String> res = http.send(request, HttpResponse.BodyHandlers.ofString());
+        return readResponse(res, "다시 판정");
+    }
+
     /** 텍스트 직접 검증. */
     public Map<String, Object> verifyText(String text) throws Exception {
-        String json = mapper.writeValueAsString(Map.of("text", text));
+        return verifyText(text, null);
+    }
+
+    /** 텍스트 직접 검증 (선택 제품 강제 지정 가능). */
+    public Map<String, Object> verifyText(String text, String productId) throws Exception {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("text", text);
+        if (productId != null && !productId.isBlank()) {
+            payload.put("product_id", productId);
+        }
+        String json = mapper.writeValueAsString(payload);
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(baseUrl + "/api/verify"))
                 .header("Content-Type", "application/json")

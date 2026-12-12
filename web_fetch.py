@@ -7,9 +7,16 @@
 - HTML 10MB, 파일 20MB, 텍스트 200,000자 제한
 - HTML은 본문·표를 텍스트로 추출
 - URL이 PDF/DOCX/XLSX/이미지를 직접 가리키면 그 파일만 읽음
+- HTML 페이지에 같은 호스트의 카탈로그 다운로드(PDF/ZIP) 링크가 있으면
+  그 파일을 우선해 읽는다 (이미지 뷰어형 e-catalog 대응)
+- 다운로드 파일이 없는 이미지 뷰어(data-pages 목록)는 페이지 이미지를
+  OCR로 읽는다. 예상 시간이 2분을 넘으면 경고하고 예산 안에서만 읽는다
 """
 
+import html as _html_lib
+import io
 import ipaddress
+import json
 import os
 import re
 import socket
@@ -17,9 +24,12 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import urllib.robotparser
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 import input_readers
+import job_control
 
 UA = "GreenwashResearch/0.1 (SeoulTech academic project; kth@g.seoultech.ac.kr)"
 TIMEOUT = 20
@@ -27,6 +37,11 @@ HTML_LIMIT = 10 * 1024 * 1024
 FILE_LIMIT = 20 * 1024 * 1024
 ROBOTS_LIMIT = 200 * 1024
 MAX_URL_LENGTH = 2000
+VIEWER_PAGE_LIMIT = 20
+VIEWER_TOTAL_BYTES = 32 * 1024 * 1024
+# NAS(J1900) OCR 실측 기준: 페이지 1장당 직렬 약 32초, workers로 나눠 계산한다.
+VIEWER_TIME_BUDGET_SECONDS = 120
+VIEWER_SECONDS_PER_PAGE_SERIAL = 32
 
 
 class WebFetchError(Exception):
@@ -210,8 +225,216 @@ def _filename_from_url(url, content_type=""):
     return name
 
 
+def _download_candidates(html_text, base_url):
+    """HTML에서 같은 호스트의 PDF/ZIP 다운로드 링크를 우선순위순으로 찾는다."""
+    base_host = urllib.parse.urlsplit(base_url).netloc.lower()
+    found = []
+    for tag in re.findall(r"<a\b[^>]*>", html_text or "", flags=re.I):
+        m = re.search(r"href\s*=\s*[\"']([^\"']+)[\"']", tag, flags=re.I)
+        if not m:
+            continue
+        href = _html_lib.unescape(m.group(1).strip())
+        absolute = urllib.parse.urljoin(base_url, href)
+        parts = urllib.parse.urlsplit(absolute)
+        if parts.netloc.lower() != base_host:
+            continue
+        path = parts.path.lower()
+        if path.endswith(".zip"):
+            kind_rank = 0
+        elif path.endswith(".pdf"):
+            kind_rank = 1
+        else:
+            continue
+        download_rank = 0 if re.search(r"\bdownload\b", tag, flags=re.I) else 1
+        found.append((download_rank, kind_rank, absolute))
+    found.sort(key=lambda item: (item[0], item[1]))
+    out = []
+    for _, _, url in found:
+        if url not in out:
+            out.append(url)
+    return out
+
+
+def _extract_zip_pdfs(raw):
+    """ZIP 안의 PDF들만 읽어 텍스트를 합친다. ZIP 폭탄 방지를 위해 용량을 제한한다."""
+    try:
+        book = zipfile.ZipFile(io.BytesIO(raw))
+    except zipfile.BadZipFile:
+        raise WebFetchError("url_invalid", "ZIP 파일을 열지 못했습니다.")
+    with book:
+        infos = [i for i in book.infolist()
+                 if not i.is_dir() and i.filename.lower().endswith(".pdf")]
+        if not infos:
+            raise WebFetchError("url_no_text", "ZIP 안에 읽을 PDF가 없습니다.")
+        if sum(i.file_size for i in infos) > 64 * 1024 * 1024:
+            raise WebFetchError("url_too_large", "ZIP 안의 PDF 용량이 너무 큽니다.")
+        texts = []
+        warnings = []
+        for info in sorted(infos, key=lambda i: i.filename):
+            part = input_readers.extract_any(
+                book.read(info.filename), filename=info.filename,
+                content_type="application/pdf", allow_ocr=True)
+            texts.append(part.get("text") or "")
+            warnings.extend(part.get("warnings") or [])
+    text = "\n\n".join(t for t in texts if t)
+    truncated = len(text) > 200000
+    return {
+        "text": text[:200000],
+        "title": infos[0].filename,
+        "method": "zip-pdf",
+        "truncated": truncated,
+        "warnings": warnings,
+    }
+
+
+def _try_linked_file(html_text, base_url, allow_private=False):
+    """페이지의 카탈로그 다운로드 링크(PDF/ZIP)를 읽어 본다. 실패하면 None."""
+    for candidate in _download_candidates(html_text, base_url)[:3]:
+        try:
+            _check_robots(candidate, allow_private)
+            raw, final_url, content_type = _open_url(candidate, FILE_LIMIT, allow_private)
+        except WebFetchError:
+            continue
+        try:
+            if raw[:2] == b"PK" or candidate.lower().split("?")[0].endswith(".zip"):
+                info = _extract_zip_pdfs(raw)
+            else:
+                info = input_readers.extract_any(
+                    raw, filename=_filename_from_url(final_url, content_type),
+                    content_type=content_type, allow_ocr=True)
+        except (WebFetchError, input_readers.InputError):
+            continue
+        if (info.get("text") or "").strip():
+            return info, final_url, raw
+    return None
+
+
+def _viewer_image_urls(html_text, base_url):
+    """data-pages류 JSON 목록에 든 뷰어 페이지 이미지 URL을 찾는다 (같은 호스트만)."""
+    base_host = urllib.parse.urlsplit(base_url).netloc.lower()
+    out = []
+    for attr in ("data-pages", "data-page-images", "data-images"):
+        pattern = attr + r"""\s*=\s*"([^"]*)\"""" + "|" + attr + r"""\s*=\s*'([^']*)'"""
+        for match in re.finditer(pattern, html_text or "", flags=re.I):
+            raw_list = match.group(1) or match.group(2) or ""
+            try:
+                parsed = json.loads(_html_lib.unescape(raw_list))
+            except Exception:
+                continue
+            if not isinstance(parsed, list):
+                continue
+            for item in parsed:
+                if not isinstance(item, str) or not item.strip():
+                    continue
+                absolute = urllib.parse.urljoin(base_url, _html_lib.unescape(item.strip()))
+                parts = urllib.parse.urlsplit(absolute)
+                if parts.netloc.lower() != base_host:
+                    continue
+                if not parts.path.lower().endswith(
+                        (".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff", ".bmp")):
+                    continue
+                if absolute not in out:
+                    out.append(absolute)
+    return out
+
+
+def _ocr_workers():
+    try:
+        value = int(os.environ.get("GREENWASH_OCR_WORKERS", "2"))
+    except (TypeError, ValueError):
+        value = 2
+    return max(1, min(4, value))
+
+
+def _try_viewer_images(html_text, base_url, allow_private=False):
+    """다운로드 파일이 없는 이미지 뷰어 페이지를 페이지별로 OCR해 읽는다.
+
+    반환: (info, first_url, total_bytes) 또는 None.
+    예상 시간이 2분 예산을 넘으면 경고하고 예산 안의 쪽수만 읽는다.
+    총 용량은 VIEWER_TOTAL_BYTES로 제한한다.
+    """
+    urls = _viewer_image_urls(html_text, base_url)
+    if not urls:
+        return None
+    lines, _warning = _robots_lines(base_url, allow_private)
+    if lines is None:
+        return None
+    parser = None
+    if lines:
+        parser = urllib.robotparser.RobotFileParser()
+        parser.set_url(urllib.parse.urljoin(base_url, "/robots.txt"))
+        parser.parse(lines)
+
+    workers = _ocr_workers()
+    allowed = min(VIEWER_PAGE_LIMIT, max(
+        1, int(VIEWER_TIME_BUDGET_SECONDS * workers / VIEWER_SECONDS_PER_PAGE_SERIAL)))
+    target_urls = urls[:allowed]
+
+    downloaded = []
+    total_bytes = 0
+    for image_url in target_urls:
+        if parser is not None and not parser.can_fetch(UA, image_url):
+            continue
+        job_control.raise_if_cancelled()
+        if total_bytes >= VIEWER_TOTAL_BYTES:
+            break
+        try:
+            raw, final_url, content_type = _open_url(image_url, FILE_LIMIT, allow_private)
+        except WebFetchError:
+            continue
+        total_bytes += len(raw)
+        downloaded.append((raw, final_url, content_type))
+
+    job_id = job_control.current_job()
+
+    def _ocr_one(item):
+        raw, final_url, content_type = item
+        if job_id:
+            # 워커 스레드에서도 취소를 감지하도록 스레드 로컬에 job을 등록한다.
+            job_control.start(job_id)
+        try:
+            part = input_readers.extract_any(
+                raw, filename=_filename_from_url(final_url, content_type),
+                content_type=content_type, allow_ocr=True)
+        except input_readers.InputError:
+            return "", []
+        return (part.get("text") or "").strip(), (part.get("warnings") or [])
+
+    texts = []
+    warnings = []
+    used = 0
+    if downloaded:
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            for text, part_warnings in executor.map(_ocr_one, downloaded):
+                job_control.raise_if_cancelled()
+                if text:
+                    texts.append(text)
+                    used += 1
+                    for w in part_warnings:
+                        if w not in warnings:
+                            warnings.append(w)
+    if not texts:
+        return None
+    full = "\n\n".join(texts)
+    truncated = len(full) > 200000 or len(urls) > allowed or used < len(downloaded)
+    if len(urls) > allowed:
+        warnings.append(
+            "페이지가 많아 분석에 2분이 넘을 것으로 예상되어 앞 {}쪽만 OCR로 읽었습니다. "
+            "전체 카탈로그가 필요하면 PDF 다운로드나 파일 업로드를 이용해 주세요.".format(allowed))
+    else:
+        warnings.append("이미지 뷰어 페이지를 OCR로 읽었습니다. 인식 오류가 있을 수 있습니다.")
+    info = {
+        "text": full[:200000],
+        "title": "",
+        "method": "viewer-images-ocr",
+        "truncated": truncated,
+        "warnings": warnings,
+    }
+    return info, urls[0], total_bytes
+
+
 def fetch_url(url, allow_private=False):
-    """URL 1개 → 추출 텍스트. 링크를 따라가지 않는다."""
+    """URL 1개 → 추출 텍스트. 같은 호스트의 카탈로그 다운로드 파일까지만 읽는다."""
     validate_url(url, allow_private)
     warnings = _check_robots(url, allow_private)
 
@@ -223,9 +446,31 @@ def fetch_url(url, allow_private=False):
         raise WebFetchError("url_too_large", "HTML 페이지가 너무 큽니다.")
 
     name = _filename_from_url(final_url, content_type)
+    is_zip = raw[:2] == b"PK" and (
+        content_type == "application/zip"
+        or final_url.lower().split("?")[0].endswith(".zip"))
+    linked_source = None
     try:
-        if is_html:
+        if is_zip:
+            info = _extract_zip_pdfs(raw)
+        elif is_html:
             info = input_readers.extract_html_bytes(raw)
+            html_text = (info.get("text") or "")
+            page_html = raw.decode("utf-8", errors="ignore")
+            linked = _try_linked_file(page_html, final_url, allow_private)
+            if linked is None:
+                linked = _try_viewer_images(page_html, final_url, allow_private)
+            if linked is not None:
+                linked_info, linked_url, linked_raw = linked
+                linked_bytes = linked_raw if isinstance(linked_raw, int) else len(linked_raw)
+                linked_text = linked_info.get("text") or ""
+                if len(linked_text) > len(html_text) or len(html_text) < 2000:
+                    linked_source = {"url": linked_url, "type": linked_info.get("method") or "file",
+                                     "bytes": linked_bytes}
+                    if not (linked_info.get("title") or ""):
+                        linked_info["title"] = info.get("title") or ""
+                    linked_info["method"] = "html+" + (linked_info.get("method") or "file")
+                    info = linked_info
         else:
             info = input_readers.extract_any(
                 raw, filename=name, content_type=content_type, allow_ocr=True)
@@ -243,11 +488,17 @@ def fetch_url(url, allow_private=False):
                 "정적 HTML에서 본문을 찾지 못했습니다. JavaScript로만 표시되는 페이지일 수 있습니다.")
         raise WebFetchError("url_no_text", "페이지에서 텍스트를 찾지 못했습니다.")
 
-    title = info.get("title") or ""
+    title = urllib.parse.unquote(info.get("title") or "")
     if not title:
-        title = urllib.parse.urlsplit(final_url).path.rsplit("/", 1)[-1] or final_url
+        title = urllib.parse.unquote(
+            urllib.parse.urlsplit(final_url).path.rsplit("/", 1)[-1]) or final_url
     warnings.extend(info.get("warnings") or [])
     method = info.get("method") or ("html" if is_html else "file")
+    sources = [{"url": final_url, "type": method, "bytes": len(raw)}]
+    total_bytes = len(raw)
+    if linked_source is not None:
+        sources.append(linked_source)
+        total_bytes += linked_source["bytes"]
     return {
         "url": url,
         "final_url": final_url,
@@ -255,10 +506,10 @@ def fetch_url(url, allow_private=False):
         "text": text,
         "method": method,
         "content_type": content_type,
-        "bytes": len(raw),
+        "bytes": total_bytes,
         "chars": len(text),
         "truncated": bool(info.get("truncated")),
         "warnings": warnings,
-        "sources": [{"url": final_url, "type": method, "bytes": len(raw)}],
+        "sources": sources,
         "fetched_at": datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
     }
