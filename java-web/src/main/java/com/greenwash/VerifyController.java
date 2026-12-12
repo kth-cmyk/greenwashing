@@ -200,7 +200,7 @@ public class VerifyController {
             model.addAttribute("reportMode", "final");
             model.addAttribute("review", job.get("review"));
             model.addAttribute("reviewStatus", "reviewed");
-            return "result";
+            return "report";
         } catch (PythonApiService.ApiException e) {
             model.addAttribute("queueTitle", "보고서가 만료되었습니다");
             model.addAttribute("queueMessage",

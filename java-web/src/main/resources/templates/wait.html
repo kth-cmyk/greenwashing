@@ -83,6 +83,8 @@
     var jobId = card ? card.getAttribute('data-job-id') : '';
     var stopped = false;
     var pollTimer = null;
+    var errorRetries = 0;
+    var MAX_POLL_RETRIES = 6;
 
     function setBar(percent) {
         if (barEl) { barEl.style.width = Math.max(4, Math.min(95, percent)) + '%'; }
@@ -171,10 +173,21 @@
         }
 
         if (info.status === 'error') {
+            errorRetries += 1;
+            if (errorRetries <= MAX_POLL_RETRIES) {
+                if (statusEl) {
+                    statusEl.textContent = '상태 확인이 잠시 지연되고 있습니다 (' + errorRetries + '/' + MAX_POLL_RETRIES + ')';
+                }
+                if (detailEl) {
+                    detailEl.textContent = '서버에서 검증 작업이 계속 진행 중일 수 있어 잠시 후 다시 확인합니다.';
+                }
+                return;
+            }
             showStopped('상태를 확인하지 못했습니다',
                 info.message || '잠시 후 다시 시도해 주세요.', true);
             return;
         }
+        errorRetries = 0;
 
         showStopped('알 수 없는 상태입니다',
             '검증을 다시 시작해 주세요.', true);
@@ -189,9 +202,12 @@
         }).then(function (response) {
             return response.json();
         }).then(function (info) {
+            if (info && info.status !== 'error') { errorRetries = 0; }
             render(info);
             if (!stopped) {
-                pollTimer = setTimeout(poll, info && info.status === 'running' ? 3000 : 5000);
+                var delay = (info && info.status === 'error') ? 6000
+                    : (info && info.status === 'running' ? 3000 : 5000);
+                pollTimer = setTimeout(poll, delay);
             }
         }).catch(function () {
             if (statusEl) { statusEl.textContent = '상태 확인이 지연되고 있습니다.'; }

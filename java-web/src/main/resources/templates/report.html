@@ -1,0 +1,751 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title th:text="'최종 검증 보고서 — ' + ${filename}">최종 검증 보고서</title>
+    <link rel="stylesheet" th:href="@{/css/ink/tokens.css(v='20261213c')}">
+    <style>
+        *, *::before, *::after { box-sizing: border-box; }
+        body {
+            margin: 0;
+            background: #DCE3E9;
+            color: #111815;
+            font-family: var(--font-sans);
+            font-size: 13px;
+            line-height: 1.55;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        /* 상단 도구 모음 (인쇄 시 숨김) */
+        .toolbar {
+            position: sticky;
+            top: 0;
+            z-index: 20;
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            padding: 12px 24px;
+            background: #07301F;
+            color: #F4F7F5;
+            box-shadow: 0 2px 10px rgba(7, 48, 31, .22);
+        }
+        .toolbar__title {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-size: 14px;
+            font-weight: 700;
+        }
+        .toolbar__tag {
+            padding: 3px 8px;
+            border-radius: 3px;
+            background: rgba(159, 217, 180, .2);
+            color: #B7E4C7;
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: .04em;
+        }
+        .toolbar__actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+        .tbtn {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 8px 14px;
+            border: 1px solid rgba(255, 255, 255, .28);
+            border-radius: 4px;
+            background: transparent;
+            color: #FFFFFF;
+            font: inherit;
+            font-size: 13px;
+            font-weight: 600;
+            text-decoration: none;
+            cursor: pointer;
+        }
+        .tbtn:hover { background: rgba(255, 255, 255, .12); }
+        .tbtn--primary {
+            border-color: #9FD9B4;
+            background: #12734A;
+            color: #FFFFFF;
+        }
+        .tbtn--primary:hover { background: #168A59; }
+
+        /* A4 종이 문서 시트 */
+        .sheet-wrap {
+            padding: 26px 16px 48px;
+        }
+        .sheet {
+            width: 100%;
+            max-width: 210mm;
+            min-height: 297mm;
+            margin: 0 auto;
+            padding: 16mm 16mm 14mm;
+            background: #FFFFFF;
+            box-shadow: 0 8px 30px rgba(13, 20, 17, .16);
+            border: 1px solid #C6D0D8;
+        }
+
+        /* 공식 문서 헤더 */
+        .doc-head {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: flex-end;
+            justify-content: space-between;
+            gap: 14px;
+            padding-bottom: 12px;
+            border-top: 4px solid #0B432C;
+            border-bottom: 2px solid #17211D;
+            padding-top: 12px;
+            margin-bottom: 16px;
+        }
+        .doc-head__kicker {
+            margin: 0 0 4px;
+            font-family: var(--font-mono);
+            font-size: 10px;
+            font-weight: 700;
+            letter-spacing: .12em;
+            color: #0B5D3B;
+            text-transform: uppercase;
+        }
+        .doc-head__title {
+            margin: 0;
+            font-size: 22px;
+            font-weight: 700;
+            letter-spacing: -.02em;
+            color: #0D1411;
+        }
+        .doc-head__sub {
+            margin: 4px 0 0;
+            font-size: 11.5px;
+            color: #4E5D56;
+        }
+        .doc-id-table {
+            border-collapse: collapse;
+            font-size: 11.5px;
+            min-width: 215px;
+        }
+        .doc-id-table th, .doc-id-table td {
+            border: 1px solid #9AA8B3;
+            padding: 4px 8px;
+            text-align: left;
+        }
+        .doc-id-table th {
+            background: #F1F5F8;
+            color: #2A332E;
+            font-weight: 600;
+            width: 78px;
+        }
+        .doc-id-table td {
+            font-family: var(--font-mono);
+            color: #111815;
+        }
+
+        /* 섹션 제목 */
+        .doc-sec {
+            margin-top: 18px;
+        }
+        .doc-sec__title {
+            display: flex;
+            align-items: baseline;
+            justify-content: space-between;
+            margin: 0 0 8px;
+            padding: 0 0 5px 8px;
+            border-left: 3.5px solid #0B5D3B;
+            border-bottom: 1px solid #C6D0D8;
+            font-size: 14px;
+            font-weight: 700;
+            color: #0D1411;
+        }
+        .doc-sec__meta {
+            font-size: 11px;
+            font-weight: 500;
+            color: #5A665F;
+        }
+
+        /* 공식 서식 표 */
+        table.doc-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 12px;
+            table-layout: fixed;
+        }
+        table.doc-table th, table.doc-table td {
+            border: 1px solid #B5C2CC;
+            padding: 6px 8px;
+            vertical-align: top;
+            overflow-wrap: anywhere;
+            word-break: keep-all;
+        }
+        table.doc-table thead th {
+            background: #EEF3F7;
+            color: #18211C;
+            font-weight: 700;
+            text-align: center;
+        }
+        table.doc-table th.k {
+            background: #F4F7FA;
+            color: #2A332E;
+            font-weight: 600;
+            width: 17%;
+            text-align: left;
+        }
+        table.doc-table td.v {
+            width: 33%;
+            color: #111815;
+        }
+        .center { text-align: center !important; }
+        .mono { font-family: var(--font-mono); font-size: 11.5px; }
+        .muted { color: #5A665F; }
+        .small { font-size: 11px; }
+
+        /* 종합 판정 요약 박스 */
+        .verdict-box {
+            display: grid;
+            grid-template-columns: 165px 1fr;
+            border: 1.5px solid #18211C;
+            margin-top: 12px;
+            background: #FAFBFD;
+        }
+        .verdict-box__stamp {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 12px 10px;
+            border-right: 1.5px solid #18211C;
+            text-align: center;
+        }
+        .verdict-box.is-ok .verdict-box__stamp { background: #E3F2E9; color: #0B5D3B; }
+        .verdict-box.is-warn .verdict-box__stamp { background: #FAF0DC; color: #8A5A0C; }
+        .verdict-box.is-bad .verdict-box__stamp { background: #F8E2DE; color: #8E2F22; }
+        .verdict-box.is-unknown .verdict-box__stamp { background: #EBF0F4; color: #3D4A54; }
+
+        .verdict-box__label {
+            font-size: 10.5px;
+            font-weight: 700;
+            letter-spacing: .06em;
+            margin-bottom: 4px;
+            opacity: .85;
+        }
+        .verdict-box__grade {
+            font-size: 20px;
+            font-weight: 700;
+            line-height: 1.15;
+        }
+        .verdict-box__en {
+            margin-top: 3px;
+            font-family: var(--font-mono);
+            font-size: 10px;
+            letter-spacing: .08em;
+            text-transform: uppercase;
+            opacity: .8;
+        }
+        .verdict-box__body {
+            padding: 10px 14px;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            gap: 8px;
+        }
+        .verdict-box__headline {
+            margin: 0;
+            font-size: 13px;
+            font-weight: 700;
+            color: #111815;
+        }
+        .count-strip {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            border: 1px solid #C6D0D8;
+            background: #FFFFFF;
+        }
+        .count-strip__cell {
+            padding: 5px 6px;
+            text-align: center;
+            border-left: 1px solid #C6D0D8;
+        }
+        .count-strip__cell:first-child { border-left: 0; }
+        .count-strip__cell span {
+            display: block;
+            font-size: 10.5px;
+            color: #5A665F;
+        }
+        .count-strip__cell b {
+            font-family: var(--font-mono);
+            font-size: 15px;
+            color: #111815;
+        }
+
+        /* 인쇄 친화 상태 배지 */
+        .pill {
+            display: inline-block;
+            padding: 2px 7px;
+            border-radius: 3px;
+            border: 1px solid transparent;
+            font-size: 11px;
+            font-weight: 700;
+            white-space: nowrap;
+        }
+        .pill--ok { background: #E3F2E9; color: #0B5D3B; border-color: #A8D5BA; }
+        .pill--warn { background: #FAF0DC; color: #8A5A0C; border-color: #DFC085; }
+        .pill--bad { background: #F8E2DE; color: #8E2F22; border-color: #DDA89F; }
+        .pill--unknown { background: #EDF1F4; color: #475467; border-color: #C4CFD8; }
+        .pill--edit {
+            margin-top: 4px;
+            background: #FFF7E6;
+            color: #8A5A0C;
+            border-color: #DFC085;
+            font-size: 10px;
+            font-weight: 600;
+        }
+
+        /* 검토 의견 및 서명란 */
+        .comment-box {
+            min-height: 52px;
+            padding: 10px 12px;
+            border: 1px solid #B5C2CC;
+            border-bottom: 0;
+            background: #FAFBFD;
+            white-space: pre-wrap;
+            font-size: 12.5px;
+        }
+        .sign-seal {
+            display: inline-block;
+            padding: 2px 9px;
+            border: 1.5px solid #0B5D3B;
+            border-radius: 3px;
+            color: #0B5D3B;
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: .04em;
+        }
+
+        /* 하단 문서 꼬리말 */
+        .doc-foot {
+            margin-top: 22px;
+            padding-top: 8px;
+            border-top: 1px solid #9AA8B3;
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            gap: 6px 16px;
+            font-size: 10.5px;
+            color: #5A665F;
+        }
+
+        .note-box {
+            margin: 8px 0 0;
+            padding: 7px 10px;
+            border-left: 3px solid #8A5A0C;
+            background: #FAF6EC;
+            font-size: 11.5px;
+            color: #573C09;
+        }
+
+        @media (max-width: 720px) {
+            .sheet { padding: 16px; }
+            .verdict-box { grid-template-columns: 1fr; }
+            .verdict-box__stamp { border-right: 0; border-bottom: 1.5px solid #18211C; }
+            table.doc-table th.k { width: 26%; }
+            table.doc-table td.v { width: 74%; }
+        }
+
+        @page {
+            size: A4 portrait;
+            margin: 13mm 14mm;
+        }
+        @media print {
+            body {
+                background: #FFFFFF !important;
+                -webkit-print-color-adjust: exact;
+                print-color-adjust: exact;
+            }
+            .toolbar { display: none !important; }
+            .sheet-wrap { padding: 0 !important; }
+            .sheet {
+                max-width: none;
+                min-height: auto;
+                margin: 0;
+                padding: 0;
+                border: 0;
+                box-shadow: none;
+            }
+            thead { display: table-header-group; }
+            tr, .verdict-box, .sign-block { break-inside: avoid; }
+            .doc-sec__title { break-after: avoid; }
+        }
+    </style>
+</head>
+<body>
+
+<div class="toolbar">
+    <div class="toolbar__title">
+        <span class="toolbar__tag">FINAL REPORT</span>
+        <span>최종 검증 보고서 서식 (A4 인쇄·PDF 저장용)</span>
+    </div>
+    <div class="toolbar__actions">
+        <a class="tbtn" th:href="@{/verify/result(jobId=${jobId})}">← 자동 분석 결과</a>
+        <a class="tbtn" th:href="@{/}">검증으로 돌아가기</a>
+        <button type="button" class="tbtn tbtn--primary" onclick="window.print()">인쇄 / PDF 저장</button>
+    </div>
+</div>
+
+<div class="sheet-wrap">
+    <article class="sheet">
+
+        <!-- 문서 헤더 -->
+        <header class="doc-head">
+            <div>
+                <p class="doc-head__kicker">Greenwashing Verification Final Report</p>
+                <h1 class="doc-head__title">건축자재 친환경 광고 최종 검증 보고서</h1>
+                <p class="doc-head__sub">공식 친환경 인증 DB 자동 대조 및 검토자 최종 확인서</p>
+            </div>
+            <table class="doc-id-table" aria-label="문서 관리 정보">
+                <tr>
+                    <th>문서 번호</th>
+                    <td th:text="${jobId != null and #strings.length(jobId) >= 8} ? 'GW-' + ${#strings.toUpperCase(#strings.substring(jobId, 0, 8))} : 'GW-FINAL'">GW-00000000</td>
+                </tr>
+                <tr>
+                    <th>검증 기준일</th>
+                    <td th:text="${result['as_of'] != null} ? ${result['as_of']} + ' (KST)' : '—'">2026-12-13 (KST)</td>
+                </tr>
+                <tr>
+                    <th>문서 상태</th>
+                    <td><span class="pill pill--ok">검토 완료</span></td>
+                </tr>
+            </table>
+        </header>
+
+        <!-- 경고 안내 (부분 분석 등) -->
+        <div class="note-box"
+             th:if="${result['extract'] != null and result['extract']['warnings'] != null and !#lists.isEmpty(result['extract']['warnings'])}">
+            <div th:each="w : ${result['extract']['warnings']}" th:text="'※ ' + ${w}"></div>
+        </div>
+
+        <!-- 1. 검증 개요 및 종합 판정 -->
+        <section class="doc-sec">
+            <h2 class="doc-sec__title">
+                <span>1. 검증 대상 및 종합 판정</span>
+                <span class="doc-sec__meta">Overview &amp; Verdict</span>
+            </h2>
+
+            <table class="doc-table">
+                <tbody>
+                <tr>
+                    <th class="k">검증 문서명</th>
+                    <td class="v" th:text="${filename}">카탈로그.pdf</td>
+                    <th class="k">문서 형식 · 언어</th>
+                    <td class="v">
+                        <span th:text="${result['language_label'] ?: '한국어'}">한국어</span>
+                        <span th:if="${result['extract'] != null and result['extract']['pages'] != null}"
+                              th:text="' · 총 ' + ${result['extract']['pages']} + '쪽'"></span>
+                        <span th:if="${result['extract'] != null and result['extract']['method'] == 'ocr'}"
+                              th:text="' (OCR ' + ${result['extract']['ocr_pages']} + '쪽)'"></span>
+                    </td>
+                </tr>
+                <tr>
+                    <th class="k">식별 제품명</th>
+                    <td class="v">
+                        <b th:if="${result.product.found}" th:text="${result.product.name}">제품명</b>
+                        <span th:unless="${result.product.found}" class="muted">공식 DB 미식별</span>
+                    </td>
+                    <th class="k">제조·공급 업체</th>
+                    <td class="v">
+                        <span th:if="${result.product.found}" th:text="${result.product.company ?: '—'}">업체명</span>
+                        <span th:unless="${result.product.found}" class="muted">—</span>
+                    </td>
+                </tr>
+                <tr>
+                    <th class="k">제품 분류</th>
+                    <td class="v" th:text="${result.product.found and result.product.category != null} ? ${result.product.category} : '—'">—</td>
+                    <th class="k">식별 방식 · 일치도</th>
+                    <td class="v">
+                        <span th:if="${result.product.found and result.product.match_score != null}"
+                              th:text="'일치도 ' + ${#numbers.formatDecimal(result.product.match_score, 1, 2)}">일치도 1.00</span>
+                        <span th:if="${result.product.found and result.product.match_score == null}"
+                              th:text="${result['multi_product'] == true} ? '다제품 페이지별 판정' : '사용자 선택'">다제품 페이지별 판정</span>
+                        <span th:unless="${result.product.found}" class="muted">미식별</span>
+                        <span th:if="${result['cert_number_verified']}" class="small muted"> · 인증번호 직접 확인</span>
+                    </td>
+                </tr>
+                <tr>
+                    <th class="k">최종 검토자</th>
+                    <td class="v"><b th:text="${review != null ? review.reviewer : '—'}">검토자</b></td>
+                    <th class="k">검토 완료 일시</th>
+                    <td class="v mono" th:text="${review != null and review.reviewed_at_text != null} ? ${review.reviewed_at_text} + ' (KST)' : '—'">—</td>
+                </tr>
+                </tbody>
+            </table>
+
+            <!-- 종합 판정 박스 -->
+            <div class="verdict-box"
+                 th:classappend="${result.summary['등급'] == '정상'} ? 'is-ok'
+                                 : (${result.summary['등급'] == '주의'} ? 'is-warn'
+                                 : (${result.summary['등급'] == '경고'} ? 'is-bad' : 'is-unknown'))">
+                <div class="verdict-box__stamp">
+                    <span class="verdict-box__label">최종 종합 판정</span>
+                    <span class="verdict-box__grade"
+                          th:text="${result.summary['등급'] == '정상'} ? '근거 확인'
+                                 : (${result.summary['등급'] == '주의'} ? '주의 요망'
+                                 : (${result.summary['등급'] == '경고'} ? '근거 미확인' : '판정 불가'))">근거 확인</span>
+                    <span class="verdict-box__en"
+                          th:text="${result.summary['등급'] == '정상'} ? 'Verified'
+                                 : (${result.summary['등급'] == '주의'} ? 'Caution'
+                                 : (${result.summary['등급'] == '경고'} ? 'Unverified' : 'Undetermined'))">Verified</span>
+                </div>
+                <div class="verdict-box__body">
+                    <p class="verdict-box__headline"
+                       th:text="${result.summary['등급'] == '정상'} ? '광고 주장의 근거가 공식 DB에서 유효하게 확인되었습니다.'
+                              : (${result.summary['등급'] == '주의'} ? '일부 주장의 근거가 불충분하거나 인증 유효기간이 만료되었습니다.'
+                              : (${result.summary['등급'] == '경고'} ? '공식 DB에서 근거를 확인하지 못했거나 취소된 인증을 인용한 주장이 있습니다.'
+                              : '제품 미식별 또는 DB 지원 범위 밖의 주장이 포함되어 추가 증빙 확인이 필요합니다.'))">
+                        요약 문구
+                    </p>
+                    <div class="count-strip">
+                        <div class="count-strip__cell"><span>확인</span><b th:text="${result.summary['확인']}">0</b></div>
+                        <div class="count-strip__cell"><span>주의</span><b th:text="${result.summary['주의']}">0</b></div>
+                        <div class="count-strip__cell"><span>경고</span><b th:text="${result.summary['경고']}">0</b></div>
+                        <div class="count-strip__cell"><span>판정 불가</span><b th:text="${result.summary['판정 불가']}">0</b></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 다제품 문서인 경우 페이지별 요약 표 -->
+            <div th:if="${result['multi_product'] == true and result['products'] != null}" style="margin-top:10px;">
+                <table class="doc-table">
+                    <thead>
+                    <tr>
+                        <th style="width:36%;">페이지별 식별 제품</th>
+                        <th style="width:26%;">업체명</th>
+                        <th style="width:22%;">해당 페이지</th>
+                        <th style="width:16%;">그룹 판정</th>
+                    </tr>
+                    </thead>
+                    <tbody>
+                    <tr th:each="g : ${result['products']}">
+                        <td th:text="${g.product != null ? g.product.name : '제품 미식별'}">제품</td>
+                        <td th:text="${g.product != null and g.product.company != null ? g.product.company : '—'}">업체</td>
+                        <td class="mono">p.<span th:each="pg, st : ${g.pages}" th:text="${pg} + ${st.last ? '' : ', '}"></span></td>
+                        <td class="center">
+                            <span class="pill"
+                                  th:classappend="${g.summary['등급'] == '정상'} ? 'pill--ok' : (${g.summary['등급'] == '주의'} ? 'pill--warn' : (${g.summary['등급'] == '경고'} ? 'pill--bad' : 'pill--unknown'))"
+                                  th:text="${g.summary['등급']}">정상</span>
+                        </td>
+                    </tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- 2. 공식 인증 대조 내역 -->
+        <section class="doc-sec">
+            <h2 class="doc-sec__title">
+                <span>2. 공식 인증 대조 내역</span>
+                <span class="doc-sec__meta" th:text="'조회 ' + ${#lists.size(result.certs)} + '건'">조회 0건</span>
+            </h2>
+
+            <table class="doc-table" th:if="${!#lists.isEmpty(result.certs)}">
+                <thead>
+                <tr>
+                    <th style="width:16%;">인증 제도</th>
+                    <th style="width:18%;">인증번호</th>
+                    <th style="width:22%;">유효기간</th>
+                    <th style="width:14%;">상태</th>
+                    <th style="width:30%;">인증사유 / 비고</th>
+                </tr>
+                </thead>
+                <tbody>
+                <tr th:each="c : ${result.certs}">
+                    <td class="center"><b th:text="${c.scheme}">환경표지</b></td>
+                    <td class="center mono" th:text="${c.cert_no ?: '—'}">12345</td>
+                    <td class="center mono"
+                        th:text="${(c.cert_start == null or c.cert_start == '') and (c.cert_end == null or c.cert_end == '') ? '기간 미상' : (c.cert_start ?: '—') + ' ~ ' + (c.cert_end ?: '—')}">2024-01-01 ~ 2027-01-01</td>
+                    <td class="center">
+                        <span class="pill pill--bad"
+                              th:if="${(c.cancel_date != null and c.cancel_date != '') or c.status == 'cancelled'}"
+                              th:text="${c.cancel_date != null and c.cancel_date != ''} ? '취소 ' + ${c.cancel_date} : '인증 취소'">취소</span>
+                        <span class="pill pill--unknown"
+                              th:if="${!((c.cancel_date != null and c.cancel_date != '') or c.status == 'cancelled') and (c.cert_end == null or c.cert_end == '')}">기간 미상</span>
+                        <span class="pill pill--warn"
+                              th:if="${!((c.cancel_date != null and c.cancel_date != '') or c.status == 'cancelled') and c.cert_end != null and c.cert_end != '' and result['as_of'] != null and c.cert_end.compareTo(result['as_of']) < 0}">만료</span>
+                        <span class="pill pill--ok"
+                              th:if="${!((c.cancel_date != null and c.cancel_date != '') or c.status == 'cancelled') and c.cert_end != null and c.cert_end != '' and (result['as_of'] == null or c.cert_end.compareTo(result['as_of']) >= 0)}">유효</span>
+                    </td>
+                    <td>
+                        <div th:text="${c.cert_reason ?: '—'}">사유</div>
+                        <div class="small muted" th:if="${c.cancel_reason != null and c.cancel_reason != ''}"
+                             th:text="'취소 사유: ' + ${c.cancel_reason}"></div>
+                    </td>
+                </tr>
+                </tbody>
+            </table>
+            <table class="doc-table" th:if="${#lists.isEmpty(result.certs)}">
+                <tbody>
+                <tr><td class="center muted">공식 DB에서 해당 제품에 연결된 인증 내역이 확인되지 않았습니다.</td></tr>
+                </tbody>
+            </table>
+        </section>
+
+        <!-- 3. 광고 주장별 검증 결과 -->
+        <section class="doc-sec">
+            <h2 class="doc-sec__title">
+                <span>3. 광고 주장별 검증 결과</span>
+                <span class="doc-sec__meta" th:text="'추출 주장 ' + ${#lists.size(result.claims)} + '건'">추출 주장 0건</span>
+            </h2>
+
+            <table class="doc-table" th:if="${!#lists.isEmpty(result.claims)}">
+                <thead>
+                <tr>
+                    <th style="width:6%;">No.</th>
+                    <th style="width:24%;">광고 주장 · 분류</th>
+                    <th style="width:18%;">요구 근거</th>
+                    <th style="width:36%;">판정 사유 및 대조 인증</th>
+                    <th style="width:16%;">최종 판정</th>
+                </tr>
+                </thead>
+                <tbody>
+                <tr th:each="c, i : ${result.claims}">
+                    <td class="center mono" th:text="${#numbers.formatInteger(i.count, 2)}">01</td>
+                    <td>
+                        <b th:text="${c.claim}">광고 주장</b>
+                        <div class="small muted" th:if="${c.subcategory != null and c.subcategory != ''}" th:text="${c.subcategory}">분류</div>
+                        <div class="small muted" th:if="${result['multi_product'] == true and c['product_name'] != null}"
+                             th:text="'대상: ' + ${c['product_name']}">대상</div>
+                    </td>
+                    <td th:text="${c.needed}">요구 근거</td>
+                    <td>
+                        <div th:text="${c.reason}">판정 사유</div>
+                        <div class="small muted mono" th:if="${c.evidence != null}"
+                             th:text="'대조: ' + ${c.evidence.scheme} + ' ' + ${c.evidence.cert_no} + (${c.evidence.cert_end != null and c.evidence.cert_end != ''} ? ' (~' + ${c.evidence.cert_end} + ')' : '')"></div>
+                    </td>
+                    <td class="center">
+                        <span class="pill"
+                              th:classappend="${c.verdict == '확인'} ? 'pill--ok' : (${c.verdict == '주의'} ? 'pill--warn' : (${c.verdict == '경고'} ? 'pill--bad' : 'pill--unknown'))"
+                              th:text="${c.verdict}">확인</span>
+                        <div th:if="${c['reviewed'] == true and c['original_verdict'] != null and c['original_verdict'] != c.verdict}">
+                            <span class="pill pill--edit" th:text="'수정(' + ${c['original_verdict']} + '→' + ${c.verdict} + ')'">수정</span>
+                        </div>
+                    </td>
+                </tr>
+                </tbody>
+            </table>
+            <table class="doc-table" th:if="${#lists.isEmpty(result.claims)}">
+                <tbody>
+                <tr><td class="center muted">문서에서 친환경·인증·탄소 관련 주장 문구가 추출되지 않았습니다.</td></tr>
+                </tbody>
+            </table>
+        </section>
+
+        <!-- 4. ML 모호 수사 참고 후보 (있을 때만 표시) -->
+        <section class="doc-sec"
+                 th:if="${result['ml_candidates'] != null and !#lists.isEmpty(result['ml_candidates']['candidates'])}">
+            <h2 class="doc-sec__title">
+                <span>4. ML 모호·감성 표현 참고 목록</span>
+                <span class="doc-sec__meta" th:text="${result['ml_candidates']['candidate_count']} + '건 (참고용 · 등급 미반영)'">0건</span>
+            </h2>
+            <table class="doc-table">
+                <thead>
+                <tr>
+                    <th style="width:8%;">No.</th>
+                    <th style="width:78%;">검토 참고 문구</th>
+                    <th style="width:14%;">ML 확률</th>
+                </tr>
+                </thead>
+                <tbody>
+                <tr th:each="cand, ci : ${result['ml_candidates']['candidates']}">
+                    <td class="center mono" th:text="${ci.count}">1</td>
+                    <td th:text="${cand.text}">문구</td>
+                    <td class="center mono" th:text="${#numbers.formatDecimal(cand.probability * 100, 0, 0)} + '%'">0%</td>
+                </tr>
+                </tbody>
+            </table>
+        </section>
+
+        <!-- 5. DB 참고 자료 (가격·탄소, 있을 때만 표시) -->
+        <section class="doc-sec"
+                 th:if="${!#lists.isEmpty(result.prices) or !#lists.isEmpty(result.carbon)}">
+            <h2 class="doc-sec__title">
+                <span>참고 자료 (조달 가격 · 환경성적표지 탄소)</span>
+                <span class="doc-sec__meta">Reference Data</span>
+            </h2>
+            <table class="doc-table" th:if="${!#lists.isEmpty(result.prices)}">
+                <thead>
+                <tr>
+                    <th style="width:24%;">가격</th>
+                    <th style="width:16%;">단위</th>
+                    <th style="width:24%;">조사단계</th>
+                    <th style="width:36%;">출처</th>
+                </tr>
+                </thead>
+                <tbody>
+                <tr th:each="p : ${result.prices}">
+                    <td class="center mono" th:text="${#numbers.formatInteger(p.price, 0, 'COMMA')} + ' 원'">0 원</td>
+                    <td class="center" th:text="${p.unit}">단위</td>
+                    <td class="center" th:text="${p.stage}">단계</td>
+                    <td th:text="${p.source}">출처</td>
+                </tr>
+                </tbody>
+            </table>
+            <table class="doc-table" th:if="${!#lists.isEmpty(result.carbon)}" style="margin-top:8px;">
+                <thead>
+                <tr>
+                    <th style="width:34%;">탄소배출량 값</th>
+                    <th style="width:30%;">단위</th>
+                    <th style="width:36%;">환경성적표지 인증번호</th>
+                </tr>
+                </thead>
+                <tbody>
+                <tr th:each="cb : ${result.carbon}">
+                    <td class="center mono" th:text="${cb.carbon_value}">0</td>
+                    <td class="center" th:text="${cb.carbon_unit}">단위</td>
+                    <td class="center mono" th:text="${cb.cert_no}">인증번호</td>
+                </tr>
+                </tbody>
+            </table>
+        </section>
+
+        <!-- 6. 검토자 의견 및 최종 확인 -->
+        <section class="doc-sec sign-block">
+            <h2 class="doc-sec__title">
+                <span>최종 검토 의견 및 확인</span>
+                <span class="doc-sec__meta">Reviewer Confirmation</span>
+            </h2>
+            <div class="comment-box"
+                 th:text="${review != null and review.comment != null and review.comment != ''} ? ${review.comment} : '별도 기재된 검토 의견이 없습니다.'">
+                검토 의견
+            </div>
+            <table class="doc-table">
+                <tbody>
+                <tr>
+                    <th class="k">검토자</th>
+                    <td class="v"><b th:text="${review != null ? review.reviewer : '—'}">검토자</b></td>
+                    <th class="k">검토 일시</th>
+                    <td class="v mono" th:text="${review != null and review.reviewed_at_text != null} ? ${review.reviewed_at_text} + ' (KST)' : '—'">—</td>
+                </tr>
+                <tr>
+                    <th class="k">최종 확인</th>
+                    <td class="v" colspan="3">
+                        위와 같이 자동 대조 결과와 증빙 근거를 확인하여 최종 검증 보고서를 확정합니다.
+                        &nbsp;&nbsp;<span class="sign-seal">검토 확인 완료</span>
+                    </td>
+                </tr>
+                </tbody>
+            </table>
+        </section>
+
+        <footer class="doc-foot">
+            <span>※ 본 보고서는 공식 인증 DB 대조 및 검토자 확인 결과이며, 첨부 시험성적서·인증서 원본과 함께 보관하시기 바랍니다.</span>
+            <span>서울과학기술대학교 건축컴퓨터프로그래밍 2반 2조 · stuacp20262.duckdns.org</span>
+        </footer>
+
+    </article>
+</div>
+
+</body>
+</html>

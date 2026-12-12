@@ -38,6 +38,7 @@ MATCH_THRESHOLD = 0.55   # 이 미만은 제품 일치로 인정하지 않고 '�
 MAX_PDF_PAGES = 60
 MAX_OCR_PAGES = 30
 OCR_DPI = 400
+MAX_OCR_EDGE_PX = 4800   # 일반 A4(400dpi≈4678px)는 그대로 유지, 포스터급 초대형 캔버스만 안전 축소
 MAX_PDF_BYTES = 50 * 1024 * 1024
 MAX_SCAN_BYTES = 30 * 1024 * 1024
 
@@ -301,7 +302,14 @@ def _ocr_pdf_bytes(data, sample_pages, ocr_max_pages, dpi):
             job_control.raise_if_cancelled(job_id)
             with render_lock:
                 job_control.raise_if_cancelled(job_id)
-                pix = doc[page_idx].get_pixmap(dpi=dpi, colorspace=pymupdf.csGRAY)
+                page = doc[page_idx]
+                rect = page.rect
+                longest = max(float(rect.width), float(rect.height), 1.0)
+                scale = min(dpi / 72.0, float(MAX_OCR_EDGE_PX) / longest)
+                pix = page.get_pixmap(
+                    matrix=pymupdf.Matrix(scale, scale),
+                    colorspace=pymupdf.csGRAY,
+                )
                 image = pix.tobytes("png")
             text_out = ocr_runner.run(image, local_tessdata, 0.15, job_id)
             with render_lock:

@@ -117,7 +117,7 @@ public class PythonApiService {
         String encoded = URLEncoder.encode(jobId == null ? "" : jobId, StandardCharsets.UTF_8);
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(baseUrl + "/api/jobs/" + encoded))
-                .timeout(Duration.ofSeconds(10))
+                .timeout(Duration.ofSeconds(20))
                 .GET().build();
         HttpResponse<String> res = http.send(request, HttpResponse.BodyHandlers.ofString());
         return readResponse(res, "작업 상태");
