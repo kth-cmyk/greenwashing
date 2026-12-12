@@ -288,10 +288,14 @@ def _ocr_pdf_bytes(data, sample_pages, ocr_max_pages, dpi):
 
     doc = pymupdf.open(stream=data, filetype="pdf")
     render_lock = threading.Lock()
+    done_pages = [0]
     try:
         count = min(len(doc), ocr_max_pages, sample_pages or ocr_max_pages)
         if count <= 0:
             return []
+        job_control.set_progress(
+            job_id, "ocr", 0, count,
+            "스캔 PDF {}쪽 OCR을 시작합니다.".format(count))
 
         def _render_and_ocr(page_idx):
             job_control.raise_if_cancelled(job_id)
@@ -299,7 +303,14 @@ def _ocr_pdf_bytes(data, sample_pages, ocr_max_pages, dpi):
                 job_control.raise_if_cancelled(job_id)
                 pix = doc[page_idx].get_pixmap(dpi=dpi, colorspace=pymupdf.csGRAY)
                 image = pix.tobytes("png")
-            return ocr_runner.run(image, local_tessdata, 0.15, job_id)
+            text_out = ocr_runner.run(image, local_tessdata, 0.15, job_id)
+            with render_lock:
+                done_pages[0] += 1
+                done_now = done_pages[0]
+            job_control.set_progress(
+                job_id, "ocr", done_now, count,
+                "스캔 PDF OCR 진행 중 ({} / {}쪽)".format(done_now, count))
+            return text_out
 
         workers = ocr_workers()
         if workers <= 1 or count <= 1:

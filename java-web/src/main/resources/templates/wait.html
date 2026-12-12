@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="theme-color" content="#07301F">
     <title>검증 대기 — 그린워싱 위험 신호 검증</title>
-    <link rel="stylesheet" th:href="@{/css/ink/tokens.css}">
-    <link rel="stylesheet" th:href="@{/css/ink/components.css}">
+    <link rel="stylesheet" th:href="@{/css/ink/tokens.css(v='20261213b')}">
+    <link rel="stylesheet" th:href="@{/css/ink/components.css(v='20261213b')}">
 </head>
 <body>
 
@@ -121,12 +121,28 @@
         }
 
         if (info.status === 'running') {
-            if (statusEl) { statusEl.textContent = '검증을 진행하고 있습니다.'; }
-            if (detailEl) {
-                detailEl.textContent = '문서의 주장과 인증 DB를 대조하고 있습니다. '
-                    + '스캔 PDF는 시간이 더 걸릴 수 있습니다.';
+            var prog = info.progress || null;
+            var total = prog ? Number(prog.total || 0) : 0;
+            var done = prog ? Number(prog.done || 0) : 0;
+            if (barEl) { barEl.classList.add('is-live'); }
+            if (total > 0) {
+                var pct = Math.min(100, Math.round((done / total) * 100));
+                if (statusEl) {
+                    statusEl.textContent = '스캔 PDF OCR 진행 중 · ' + done + ' / ' + total + '쪽 (' + pct + '%)';
+                }
+                if (detailEl) {
+                    detailEl.textContent = '각 페이지에서 텍스트를 추출해 인증 DB와 대조하고 있습니다. '
+                        + '진행률은 3초마다 자동으로 갱신됩니다.';
+                }
+                setBar(Math.max(8, Math.min(96, pct)));
+            } else {
+                if (statusEl) { statusEl.textContent = '검증을 진행하고 있습니다.'; }
+                if (detailEl) {
+                    detailEl.textContent = '문서의 주장과 인증 DB를 대조하고 있습니다. '
+                        + '스캔 PDF는 시간이 더 걸릴 수 있습니다.';
+                }
+                setBar(45);
             }
-            setBar(60);
             return;
         }
 
@@ -169,7 +185,7 @@
         }).then(function (info) {
             render(info);
             if (!stopped) {
-                pollTimer = setTimeout(poll, 5000);
+                pollTimer = setTimeout(poll, info && info.status === 'running' ? 3000 : 5000);
             }
         }).catch(function () {
             if (statusEl) { statusEl.textContent = '상태 확인이 지연되고 있습니다.'; }

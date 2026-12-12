@@ -126,6 +126,13 @@ public class VerifyController {
         }
     }
 
+    /** URL 불러오기·OCR 중 브라우저가 2초마다 호출하는 실시간 페이지 진행률 조회. */
+    @GetMapping("/verify/progress")
+    @ResponseBody
+    public ResponseEntity<Map<String, Object>> jobProgress(@RequestParam("jobId") String jobId) {
+        return ResponseEntity.ok(api.jobProgress(jobId));
+    }
+
     /** 완료된 작업 결과를 결과 화면으로 렌더링한다. */
     @GetMapping("/verify/result")
     public String jobResult(@RequestParam("jobId") String jobId, Model model) {

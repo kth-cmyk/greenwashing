@@ -46,7 +46,12 @@
     jobId: newJobId(),
     processing: false,
     started: 0,
-    timer: null
+    timer: null,
+    pollTimer: null,
+    progDone: 0,
+    progTotal: 0,
+    progStage: '',
+    progMsg: ''
   };
 
   function newJobId() {
@@ -205,8 +210,60 @@
   function updateTimer() {
     if (!state.processing) { return; }
     var seconds = Math.max(0, Math.floor((Date.now() - state.started) / 1000));
-    if (overlayTime) { overlayTime.textContent = seconds + '초 경과'; }
-    if (overlayBar) { overlayBar.style.width = Math.min(92, 6 + seconds * 1.4) + '%'; }
+    if (state.progTotal > 0) {
+      var pct = Math.min(100, Math.round((state.progDone / state.progTotal) * 100));
+      if (overlayTime) {
+        overlayTime.textContent = seconds + '초 경과 · '
+          + state.progDone + ' / ' + state.progTotal + '쪽 (' + pct + '%)';
+      }
+      if (overlayBar) {
+        overlayBar.style.width = Math.max(4, Math.min(99, pct)) + '%';
+      }
+      return;
+    }
+    if (overlayTime) {
+      overlayTime.textContent = seconds + '초 경과'
+        + (state.progMsg ? ' · ' + state.progMsg : '');
+    }
+    if (overlayBar) {
+      var soft = Math.max(6, Math.min(88, Math.round(88 * (1 - Math.exp(-seconds / 45)))));
+      overlayBar.style.width = soft + '%';
+    }
+  }
+
+  function pollProgress() {
+    if (!state.processing || !state.jobId) { return; }
+    fetch('/verify/progress?jobId=' + encodeURIComponent(state.jobId), {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: { 'Accept': 'application/json' }
+    }).then(function (r) {
+      return r.ok ? r.json() : null;
+    }).then(function (info) {
+      if (!state.processing || !info) { return; }
+      var total = Number(info.total || 0);
+      var done = Number(info.done || 0);
+      state.progStage = info.stage || '';
+      state.progMsg = info.message || '';
+      if (total > 0) {
+        state.progTotal = total;
+        state.progDone = done;
+        var pct = Math.min(100, Math.round((done / total) * 100));
+        if (overlayTitle) { overlayTitle.textContent = '스캔 PDF를 OCR로 읽고 있습니다'; }
+        if (overlayDetail) {
+          overlayDetail.textContent = done > 0
+            ? ('총 ' + total + '쪽 중 ' + done + '쪽 완료 (' + pct + '%) · 계속 진행 중입니다.')
+            : ('총 ' + total + '쪽 OCR을 시작했습니다. 첫 페이지 처리 중입니다.');
+        }
+        updateTimer();
+      } else if (info.message && overlayDetail) {
+        overlayDetail.textContent = info.message;
+      }
+    }).catch(function () { /* 일시적 폴링 오류는 무시 */ }).finally(function () {
+      if (state.processing) {
+        state.pollTimer = setTimeout(pollProgress, 2000);
+      }
+    });
   }
 
   function showOverlay(fileName) {
@@ -217,7 +274,10 @@
       overlayDetail.textContent = (fileName ? fileName + ' · ' : '')
         + '스캔 PDF의 OCR은 시간이 걸릴 수 있습니다.';
     }
-    if (overlayBar) { overlayBar.style.width = '6%'; }
+    if (overlayBar) {
+      overlayBar.style.width = '6%';
+      overlayBar.classList.add('is-live');
+    }
     if (cancelBtn) {
       cancelBtn.hidden = false;
       cancelBtn.disabled = false;
@@ -225,13 +285,21 @@
     }
     state.processing = true;
     state.started = Date.now();
+    state.progDone = 0;
+    state.progTotal = 0;
+    state.progStage = '';
+    state.progMsg = '';
     updateTimer();
     clearInterval(state.timer);
+    clearTimeout(state.pollTimer);
     state.timer = setInterval(updateTimer, 1000);
+    state.pollTimer = setTimeout(pollProgress, 1500);
   }
 
   function showChecking(fileName) {
     showOverlay(fileName);
+    clearTimeout(state.pollTimer);
+    state.pollTimer = null;
     if (overlayTitle) { overlayTitle.textContent = 'PDF 정보를 확인하고 있습니다'; }
     if (overlayDetail) {
       overlayDetail.textContent = (fileName ? fileName + ' · ' : '')
@@ -243,7 +311,10 @@
   function hideOverlay() {
     state.processing = false;
     clearInterval(state.timer);
+    clearTimeout(state.pollTimer);
     state.timer = null;
+    state.pollTimer = null;
+    if (overlayBar) { overlayBar.classList.remove('is-live'); }
     if (overlay) { overlay.hidden = true; }
     if (cancelBtn) { cancelBtn.hidden = false; }
   }
@@ -350,7 +421,9 @@
     if (!state.processing) { return; }
     state.processing = false;
     clearInterval(state.timer);
+    clearTimeout(state.pollTimer);
     state.timer = null;
+    state.pollTimer = null;
     sendCancel();
     if (state.controller) { state.controller.abort(); }
     if (cancelBtn) {

@@ -185,7 +185,23 @@ def job_status_api(job_id):
     if info is None:
         return jsonify({"code": "job_not_found",
                         "error": "작업을 찾을 수 없습니다. 보관 시간이 지났을 수 있습니다."}), 404
+    if info.get("status") == "running":
+        prog = job_control.get_progress(job_id)
+        if prog:
+            info = dict(info)
+            info["progress"] = prog
     return jsonify(info)
+
+
+@app.route("/api/progress/<job_id>", methods=["GET"])
+def job_progress_api(job_id):
+    """URL 읽기·OCR 등 동기 요청의 실시간 페이지 진행률을 돌려준다."""
+    if not JOB_ID_RE.match(job_id):
+        return jsonify({"stage": "idle", "done": 0, "total": 0, "message": ""})
+    prog = job_control.get_progress(job_id)
+    if not prog:
+        return jsonify({"stage": "idle", "done": 0, "total": 0, "message": ""})
+    return jsonify(prog)
 
 
 @app.route("/api/jobs/<job_id>/result", methods=["GET"])
@@ -306,6 +322,7 @@ def fetch_url_api():
             return jsonify({"code": "url_invalid", "error": "URL을 입력해 주세요."}), 400
         job_id = request_job_id()
         job_control.start(job_id)
+        job_control.set_progress(job_id, "fetch", 0, 0, "URL 문서를 내려받는 중입니다.")
         try:
             result = web_fetch.fetch_url(url)
             job_control.raise_if_cancelled()

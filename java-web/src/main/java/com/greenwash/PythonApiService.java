@@ -123,6 +123,29 @@ public class PythonApiService {
         return readResponse(res, "작업 상태");
     }
 
+    /** 진행 중인 URL 읽기·OCR 작업의 페이지별 진행률을 조회한다. */
+    public Map<String, Object> jobProgress(String jobId) {
+        Map<String, Object> fallback = Map.of("stage", "idle", "done", 0, "total", 0, "message", "");
+        if (jobId == null || jobId.isBlank()) {
+            return fallback;
+        }
+        try {
+            String encoded = URLEncoder.encode(jobId, StandardCharsets.UTF_8);
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(baseUrl + "/api/progress/" + encoded))
+                    .timeout(Duration.ofSeconds(5))
+                    .GET().build();
+            HttpResponse<String> res = http.send(request, HttpResponse.BodyHandlers.ofString());
+            if (res.statusCode() / 100 != 2) {
+                return fallback;
+            }
+            return mapper.readValue(res.body() == null ? "{}" : res.body(),
+                    new TypeReference<Map<String, Object>>() {});
+        } catch (Exception e) {
+            return fallback;
+        }
+    }
+
     /** 완료된 작업 결과를 가져온다. */
     public Map<String, Object> jobResult(String jobId) throws Exception {
         String encoded = URLEncoder.encode(jobId == null ? "" : jobId, StandardCharsets.UTF_8);

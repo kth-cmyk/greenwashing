@@ -1800,6 +1800,15 @@ a { color: inherit; }
   background: #0e3b32;
   transition: width 0.45s ease;
 }
+.process-bar span.is-live {
+  background: linear-gradient(90deg, #0b5d3b 0%, #1d8a5b 50%, #0b5d3b 100%);
+  background-size: 200% 100%;
+  animation: barShimmer 1.6s linear infinite;
+}
+@keyframes barShimmer {
+  from { background-position: 200% 0; }
+  to { background-position: 0 0; }
+}
 .process-time {
   margin: 10px 0 18px;
   font-size: 14px;
