@@ -39,7 +39,7 @@
         <div class="card__head">
             <div>
                 <p class="eyebrow">Waiting</p>
-                <h2>순서를 기다리고 있습니다</h2>
+                <h2 id="waitTitle">순서를 기다리고 있습니다</h2>
             </div>
             <span class="hint" id="waitFilename" th:text="${filename}">파일명</span>
         </div>
@@ -74,6 +74,7 @@
     'use strict';
 
     var card = document.getElementById('waitCard');
+    var titleEl = document.getElementById('waitTitle');
     var statusEl = document.getElementById('waitStatus');
     var detailEl = document.getElementById('waitDetail');
     var filenameEl = document.getElementById('waitFilename');
@@ -90,9 +91,11 @@
     function showStopped(title, message, isError) {
         stopped = true;
         if (pollTimer) { clearTimeout(pollTimer); }
+        if (titleEl) { titleEl.textContent = title; }
         if (statusEl) { statusEl.textContent = title; }
         if (detailEl) { detailEl.textContent = message; }
-        if (cancelBtn) { cancelBtn.hidden = true; }
+        if (cancelBtn) { cancelBtn.style.display = 'none'; }
+        if (barEl) { barEl.classList.remove('is-live'); }
         setBar(100);
         if (isError) { document.documentElement.classList.add('is-error'); }
     }
@@ -154,7 +157,10 @@
 
         if (info.status === 'cancelled') {
             showStopped('대기가 취소되었습니다',
-                '파일을 다시 선택해 검증을 시작할 수 있습니다.', false);
+                '처음 화면으로 이동합니다.', false);
+            setTimeout(function () {
+                window.location.replace('/?tab=verify&cancelled=1');
+            }, 600);
             return;
         }
 
@@ -212,7 +218,12 @@
             fetch('/verify/cancel?jobId=' + encodeURIComponent(jobId), {
                 method: 'POST',
                 credentials: 'same-origin'
-            }).catch(function () { /* 상태 polling이 처리한다 */ });
+            }).finally(function () {
+                if (!stopped) {
+                    if (pollTimer) { clearTimeout(pollTimer); }
+                    pollTimer = setTimeout(poll, 300);
+                }
+            });
             if (statusEl) { statusEl.textContent = '대기를 취소하고 있습니다.'; }
             if (detailEl) { detailEl.textContent = '잠시만 기다려 주세요.'; }
         });

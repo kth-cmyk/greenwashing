@@ -60,7 +60,7 @@
             <div>
                 <h2>카탈로그 검증</h2>
             </div>
-            <p class="note">문서에서 환경 관련 주장을 추출하고, 공식 인증·가격·탄소 정보와 대조합니다.</p>
+            <p class="note">문서에서 환경 관련 주장을 추출하고,<br>공식 인증·가격·탄소 정보와 대조합니다.</p>
         </div>
 
         <div class="grid-2 grid-2--match">
@@ -286,10 +286,10 @@
                         <p class="eyebrow">Sources</p>
                         <h3>데이터 출처</h3>
                     </div>
-                    <span class="hint" th:text="${#lists.size(stats['sources'])} + ' channels'">8 channels</span>
+                    <span class="hint" th:text="${#lists.size(stats['sources'].?[#this['enabled'] == true])} + ' channels'">8 channels</span>
                 </div>
                 <ul class="rows">
-                    <li th:each="s : ${stats['sources']}">
+                    <li th:each="s : ${stats['sources']}" th:if="${s['enabled']}">
                         <span class="k">
                             <span th:text="${s['name']}">출처</span>
                             <small th:if="${s['basis_display'] != ''}"
