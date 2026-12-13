@@ -1,0 +1,160 @@
+name: NAS Health Check & Azure Auto-Failover
+
+on:
+  schedule:
+    # 10분마다 집 NAS 상태 점검 (무료 GitHub Actions)
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: '실행 모드'
+        required: true
+        default: 'check'
+        type: choice
+        options:
+          - check
+          - force_azure
+          - stop_azure
+
+concurrency:
+  group: greenwash-failover
+  cancel-in-progress: false
+
+env:
+  DOMAIN: stuacp20262.duckdns.org
+  DUCKDNS_SUBDOMAIN: stuacp20262
+  AZURE_RG: Greenwashing
+  AZURE_VM: Greenwashing
+  AZURE_KNOWN_IP: 20.194.32.177
+
+jobs:
+  failover:
+    name: Monitor & Failover
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: 1. 현재 DNS 및 메인 서비스(NAS/Azure) 헬스체크
+        id: probe
+        run: |
+          MODE="${{ github.event.inputs.mode || 'check' }}"
+          echo "mode=$MODE" >> "$GITHUB_OUTPUT"
+
+          CURRENT_IP=$(dig +short @1.1.1.1 "$DOMAIN" A | tail -n 1 | tr -d '[:space:]')
+          echo "current_ip=$CURRENT_IP" >> "$GITHUB_OUTPUT"
+          echo "Current DNS ($DOMAIN): ${CURRENT_IP:-unknown}"
+
+          # 3회 재시도(15초 간격)로 일시적 끊김·OCR 부하로 인한 오탐 방지
+          SITE_OK=false
+          for i in 1 2 3; do
+            CODE=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 12 "https://${DOMAIN}/" || echo "000")
+            echo "Attempt $i -> HTTP $CODE"
+            if [ "$CODE" = "200" ]; then
+              SITE_OK=true
+              break
+            fi
+            [ "$i" -lt 3 ] && sleep 15
+          done
+          echo "site_ok=$SITE_OK" >> "$GITHUB_OUTPUT"
+
+          # Azure VM이 현재 깨어 있는지 빠른 확인 (꺼져 있으면 3초 만에 타임아웃)
+          AZ_CODE=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 3 "http://${AZURE_KNOWN_IP}/" || echo "000")
+          AZ_AWAKE=false
+          [ "$AZ_CODE" = "200" ] && AZ_AWAKE=true
+          echo "azure_awake=$AZ_AWAKE" >> "$GITHUB_OUTPUT"
+          echo "Azure direct probe ($AZURE_KNOWN_IP): HTTP $AZ_CODE (awake=$AZ_AWAKE)"
+
+          # Azure 로그인 필요 여부 결정
+          NEED_AZURE=false
+          if [ "$MODE" = "force_azure" ] || [ "$MODE" = "stop_azure" ]; then
+            NEED_AZURE=true
+          elif [ "$SITE_OK" = "false" ]; then
+            NEED_AZURE=true
+          elif [ "$SITE_OK" = "true" ] && [ "$CURRENT_IP" != "$AZURE_KNOWN_IP" ] && [ "$AZ_AWAKE" = "true" ]; then
+            # NAS가 정상 복구됐는데 Azure가 아직 켜져 있음 -> failover 태그 확인 후 자동 중지
+            NEED_AZURE=true
+          fi
+          echo "need_azure=$NEED_AZURE" >> "$GITHUB_OUTPUT"
+
+      - name: 2. Azure 로그인 (필요 시에만 실행)
+        if: steps.probe.outputs.need_azure == 'true'
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: 3A. 비상 전환 — Azure 백업 VM 기동 및 DuckDNS 전환
+        if: >-
+          steps.probe.outputs.mode == 'force_azure' ||
+          (steps.probe.outputs.mode == 'check' && steps.probe.outputs.site_ok == 'false')
+        env:
+          DUCKDNS_TOKEN: ${{ secrets.DUCKDNS_TOKEN }}
+        run: |
+          echo "⚠️ NAS 무응답(또는 강제 전환) 감지 — Azure 백업 VM 기동을 시작합니다."
+          az vm start --resource-group "$AZURE_RG" --name "$AZURE_VM"
+          az vm update --resource-group "$AZURE_RG" --name "$AZURE_VM" --set tags.failover_active=true >/dev/null
+
+          AZURE_IP=$(az vm show -d --resource-group "$AZURE_RG" --name "$AZURE_VM" --query publicIps -o tsv | tr -d '[:space:]')
+          echo "Azure VM Public IP: $AZURE_IP"
+
+          # 웹 서비스(80포트) 준비 대기 (최대 100초)
+          READY=false
+          for i in $(seq 1 20); do
+            CODE=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 5 "http://${AZURE_IP}/" || echo "000")
+            echo "Azure warmup $i/20 -> HTTP $CODE"
+            if [ "$CODE" = "200" ]; then
+              READY=true
+              break
+            fi
+            sleep 5
+          done
+
+          if [ "$READY" != "true" ]; then
+            echo "❌ Azure VM이 100초 내에 200 응답을 주지 않았습니다."
+            exit 1
+          fi
+
+          # DuckDNS IP를 Azure IP로 전환
+          RES=$(curl -fsS "https://www.duckdns.org/update?domains=${DUCKDNS_SUBDOMAIN}&token=${DUCKDNS_TOKEN}&ip=${AZURE_IP}")
+          echo "DuckDNS update result: $RES"
+          if [ "$RES" != "OK" ]; then
+            echo "❌ DuckDNS 전환 실패: $RES"
+            exit 1
+          fi
+
+          {
+            echo "### 🚨 Azure 백업 서버 자동 전환 완료"
+            echo "- **전환 대상**: \`https://${DOMAIN}\` → \`${AZURE_IP}\`"
+            echo "- **상태**: Azure VM 기동 및 HTTP 200 확인 완료"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 3B. NAS 복구 확인 — 자동 기동했던 Azure VM 중지(크레딧 절약)
+        if: >-
+          steps.probe.outputs.mode == 'stop_azure' ||
+          (steps.probe.outputs.mode == 'check' &&
+           steps.probe.outputs.site_ok == 'true' &&
+           steps.probe.outputs.current_ip != env.AZURE_KNOWN_IP &&
+           steps.probe.outputs.azure_awake == 'true')
+        run: |
+          TAG=$(az vm show --resource-group "$AZURE_RG" --name "$AZURE_VM" --query "tags.failover_active" -o tsv 2>/dev/null | tr -d '[:space:]')
+          echo "VM tag failover_active=${TAG:-none}"
+
+          if [ "${{ steps.probe.outputs.mode }}" = "stop_azure" ] || [ "$TAG" = "true" ]; then
+            echo "✅ NAS 정상 복구(또는 수동 중지 요청) — Azure VM을 할당 해제하여 크레딧을 절약합니다."
+            az vm update --resource-group "$AZURE_RG" --name "$AZURE_VM" --set tags.failover_active=false >/dev/null || true
+            az vm deallocate --resource-group "$AZURE_RG" --name "$AZURE_VM" --no-wait
+            {
+              echo "### 💤 Azure 백업 VM 자동 중지 (할당 해제)"
+              echo "- **사유**: 집 NAS 정상 복구 확인 (\`${{ steps.probe.outputs.current_ip }}\`)"
+              echo "- **조치**: Azure VM \`${AZURE_VM}\` 할당 해제 완료 (크레딧 과금 중단)"
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "ℹ️ Azure VM이 수동으로 켜진 상태(failover_active!=true)이므로 자동 중지하지 않습니다."
+          fi
+
+      - name: 4. 정상 요약
+        if: steps.probe.outputs.need_azure == 'false'
+        run: |
+          {
+            echo "### ✅ 서비스 정상 운영 중"
+            echo "- **도메인**: \`https://${DOMAIN}\` (\`${{ steps.probe.outputs.current_ip }}\`)"
+            echo "- **Azure 백업**: 대기(중지 상태)"
+          } >> "$GITHUB_STEP_SUMMARY"
