@@ -259,8 +259,23 @@ def extract_pdf(data, max_pages=MAX_PDF_PAGES, ocr_max_pages=MAX_OCR_PAGES,
     text_per_page = len(readable_text.strip()) / max(len(pages), 1)
     if (text_per_page >= 20 and cid_ratio < 0.25) or not allow_ocr:
         clean_pages = [repair_doubled(p) for p in pages]
+        ocr_used = 0
+        # 혼합 PDF(예: 1~2쪽은 스캔 인증서 이미지, 3쪽부터는 텍스트 시험결과서)는
+        # 앞쪽 1~2쪽의 빈 이미지만 부분 OCR해 인증번호·제품명 누락을 막는다.
+        if allow_ocr and len(data) <= MAX_SCAN_BYTES:
+            empty_head = [
+                idx for idx in range(min(2, len(clean_pages)))
+                if len(clean_pages[idx].strip()) < 15
+            ]
+            if empty_head:
+                head_ocr = _ocr_pdf_pages(data, empty_head, dpi)
+                if head_ocr:
+                    for idx, ocr_txt in zip(empty_head, head_ocr):
+                        if ocr_txt and ocr_txt.strip():
+                            clean_pages[idx] = repair_doubled(ocr_txt)
+                            ocr_used += 1
         return {"text": "\n".join(clean_pages), "method": "text", "pages": total,
-                "text_pages": text_pages, "ocr_pages": 0, "page_texts": clean_pages}
+                "text_pages": text_pages, "ocr_pages": ocr_used, "page_texts": clean_pages}
 
     # 스캔 이미지 PDF → OCR 시도 (엔진 미설치 시 method="none")
     job_control.raise_if_cancelled()
@@ -273,6 +288,46 @@ def extract_pdf(data, max_pages=MAX_PDF_PAGES, ocr_max_pages=MAX_OCR_PAGES,
             "text_pages": text_pages,
             "ocr_pages": min(total, max_pages, ocr_max_pages),
             "page_texts": ocr_parts}
+
+
+def _ocr_pdf_pages(data, page_indices, dpi):
+    """지정된 페이지 번호(0-based)만 그레이스케일 OCR한다. 혼합 PDF의 이미지 표지/인증서용."""
+    if not page_indices:
+        return []
+    try:
+        import pymupdf
+    except ImportError:
+        return None
+    local_tessdata = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tessdata")
+    job_id = job_control.current_job()
+    doc = pymupdf.open(stream=data, filetype="pdf")
+    parts = []
+    try:
+        for page_idx in page_indices:
+            job_control.raise_if_cancelled(job_id)
+            if page_idx < 0 or page_idx >= len(doc):
+                parts.append("")
+                continue
+            page = doc[page_idx]
+            rect = page.rect
+            longest = max(float(rect.width), float(rect.height), 1.0)
+            scale = min(dpi / 72.0, float(MAX_OCR_EDGE_PX) / longest)
+            pix = page.get_pixmap(
+                matrix=pymupdf.Matrix(scale, scale),
+                colorspace=pymupdf.csGRAY,
+            )
+            image = pix.tobytes("png")
+            try:
+                parts.append(ocr_runner.run(image, local_tessdata, 0.15, job_id))
+            except ocr_runner.OcrUnavailable:
+                return None
+            except job_control.Cancelled:
+                raise
+            except Exception:
+                parts.append("")
+        return parts
+    finally:
+        doc.close()
 
 
 def _ocr_pdf_bytes(data, sample_pages, ocr_max_pages, dpi):
@@ -561,6 +616,9 @@ class DB:
         if name_m.isdigit() and "업체명 일치" not in reasons and "나라장터 식별번호 일치" not in reasons:
             score = min(score, 0.40)
             reasons.append("숫자 제품명, 업체 확인 필요")
+        elif name_m.isascii() and name_len <= 5 and not context:
+            score = min(score, 0.50)
+            reasons.append("짧은 영문 코드, 업체 확인 필요")
         elif name_len <= 3 and not context:
             score = min(score, 0.42)
             reasons.append("짧은 제품명, 업체/모델 확인 필요")

@@ -346,6 +346,43 @@ def _ocr_workers():
     return max(1, min(4, value))
 
 
+def _itoast_viewer_image_urls(html_text, base_url, allow_private=False):
+    """국내 전자카탈로그에서 널리 쓰이는 iToast(toast.preload.js) 뷰어의 project.json에서 페이지 이미지 URL을 추출한다."""
+    if not html_text or ("toast.preload.js" not in html_text and "toast/toast" not in html_text):
+        return []
+    base_dir = base_url if base_url.endswith("/") else base_url.rsplit("/", 1)[0] + "/"
+    proj_url = urllib.parse.urljoin(base_dir, "project.json")
+    try:
+        raw, _final, _ct = _open_url(proj_url, HTML_LIMIT, allow_private)
+        proj = json.loads(raw.decode("utf-8", errors="replace"))
+    except Exception:
+        return []
+    if not isinstance(proj, dict) or not isinstance(proj.get("pages"), list):
+        return []
+    base_host = urllib.parse.urlsplit(base_url).netloc.lower()
+    out = []
+    for page in proj["pages"]:
+        if not isinstance(page, dict):
+            continue
+        bg = page.get("background")
+        if not isinstance(bg, dict):
+            continue
+        u = str(bg.get("url") or "").strip()
+        if not u:
+            continue
+        u = u.replace("{ASSETS_DIR}", "assets/")
+        absolute = urllib.parse.urljoin(base_dir, u)
+        parts = urllib.parse.urlsplit(absolute)
+        if parts.netloc.lower() != base_host:
+            continue
+        if not parts.path.lower().endswith(
+                (".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff", ".bmp")):
+            continue
+        if absolute not in out:
+            out.append(absolute)
+    return out
+
+
 def _try_viewer_images(html_text, base_url, allow_private=False):
     """다운로드 파일이 없는 이미지 뷰어 페이지를 페이지별로 OCR해 읽는다.
 
@@ -354,6 +391,8 @@ def _try_viewer_images(html_text, base_url, allow_private=False):
     총 용량은 VIEWER_TOTAL_BYTES로 제한한다.
     """
     urls = _viewer_image_urls(html_text, base_url)
+    if not urls:
+        urls = _itoast_viewer_image_urls(html_text, base_url, allow_private=allow_private)
     if not urls:
         return None
     lines, _warning = _robots_lines(base_url, allow_private)
