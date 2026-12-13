@@ -234,21 +234,40 @@ def extract_pdf(data, max_pages=MAX_PDF_PAGES, ocr_max_pages=MAX_OCR_PAGES,
                 dpi=OCR_DPI, allow_ocr=True):
     """PDF 바이트 → {text, method, pages, text_pages, ocr_pages}.
 
-    1) pdfplumber로 텍스트 레이어 추출 (최대 max_pages)
+    1) PyMuPDF(sort=True)로 빠르게 텍스트 레이어 추출 (미설치·실패 시 pdfplumber 폴백)
     2) 추출 결과가 사실상 없으면 스캔 이미지 PDF로 판정 → OCR 시도
        - Tesseract + pytesseract 필요 (kor+eng). 없으면 method="none"
     """
-    import pdfplumber
-
     pages = []
     total = 0
-    with pdfplumber.open(io.BytesIO(data)) as pdf:
-        total = len(pdf.pages)
-        for i, page in enumerate(pdf.pages):
-            job_control.raise_if_cancelled()
-            if i >= max_pages:
-                break
-            pages.append(page.extract_text() or "")
+    used_mupdf = False
+    try:
+        import pymupdf
+        doc = pymupdf.open(stream=data, filetype="pdf")
+        try:
+            total = len(doc)
+            for i in range(min(total, max_pages)):
+                job_control.raise_if_cancelled()
+                pages.append(doc[i].get_text("text", sort=True) or "")
+            used_mupdf = True
+        finally:
+            doc.close()
+    except job_control.Cancelled:
+        raise
+    except Exception:
+        used_mupdf = False
+
+    if not used_mupdf:
+        import pdfplumber
+        pages = []
+        total = 0
+        with pdfplumber.open(io.BytesIO(data)) as pdf:
+            total = len(pdf.pages)
+            for i, page in enumerate(pdf.pages):
+                job_control.raise_if_cancelled()
+                if i >= max_pages:
+                    break
+                pages.append(page.extract_text() or "")
     text = "\n".join(pages)
     text_pages = min(total, max_pages)
 
