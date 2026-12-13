@@ -63,6 +63,33 @@
             font: inherit;
             resize: vertical;
         }
+        .direct-preview {
+            margin: 18px 0 0;
+            padding: 14px 18px;
+            border: 1px solid var(--rule);
+            border-radius: var(--radius);
+            background: var(--paper-raised);
+        }
+        .direct-preview__label {
+            margin: 0 0 6px;
+            font-size: 12px;
+            font-weight: 700;
+            color: var(--ink-muted);
+            letter-spacing: 0.04em;
+        }
+        .direct-preview__text {
+            margin: 0;
+            font-size: 14px;
+            line-height: 1.65;
+            color: var(--ink);
+            white-space: pre-wrap;
+            word-break: break-word;
+            max-height: 110px;
+            overflow-y: auto;
+        }
+        .empty__actions {
+            margin-top: 14px;
+        }
         @media print {
             .hero, .footer, .report-actions, .review-panel, .rejudge-box, .banner, .backlink { display: none !important; }
             body { background: #fff; }
@@ -97,7 +124,10 @@
         <h1 class="hero__title hero__title--sm" th:text="${filename}">파일명</h1>
 
         <div class="meta-row">
-            <span class="chip" th:text="${result['language_label']}">한국어</span>
+            <span class="chip"
+                  th:if="${result['language_label'] != null and !(filename == '(직접 입력)' and #lists.isEmpty(result.claims) and result['language_label'] == 'English')}"
+                  th:text="${result['language_label']}">한국어</span>
+            <span class="chip" th:if="${filename == '(직접 입력)'}">문구 직접 입력</span>
             <span class="chip" th:if="${result['extract']?.pages != null}"
                   th:text="'PDF ' + ${result['extract']['pages']} + '쪽'">PDF</span>
             <span class="chip" th:if="${result['extract']?.page_truncated}"
@@ -150,22 +180,25 @@
             <p class="eyebrow">종합 판정</p>
             <div class="stamp">
                 <span class="stamp__ko"
-                      th:text="${result.summary['등급'] == '정상'} ? '근거 확인'
+                      th:text="${#lists.isEmpty(result.claims)} ? '주장 없음'
+                             : (${result.summary['등급'] == '정상'} ? '근거 확인'
                              : (${result.summary['등급'] == '주의'} ? '주의 요망'
-                             : (${result.summary['등급'] == '경고'} ? '근거 미확인' : '판정 불가'))">근거 확인</span>
+                             : (${result.summary['등급'] == '경고'} ? '근거 미확인' : '판정 불가')))">근거 확인</span>
                 <span class="stamp__en"
-                      th:text="${result.summary['등급'] == '정상'} ? 'Verified'
+                      th:text="${#lists.isEmpty(result.claims)} ? 'No Claims'
+                             : (${result.summary['등급'] == '정상'} ? 'Verified'
                              : (${result.summary['등급'] == '주의'} ? 'Caution'
-                             : (${result.summary['등급'] == '경고'} ? 'Unverified' : 'Undetermined'))">Verified</span>
+                             : (${result.summary['등급'] == '경고'} ? 'Unverified' : 'Undetermined')))">Verified</span>
             </div>
         </div>
 
         <div class="verdict__right">
             <p class="verdict__headline"
-               th:text="${result.summary['등급'] == '정상'} ? '광고 주장의 근거가 공식 DB에서 확인되었습니다.'
+               th:text="${#lists.isEmpty(result.claims)} ? '입력한 내용에서 검증할 친환경·인증 주장을 찾지 못했습니다.'
+                      : (${result.summary['등급'] == '정상'} ? '광고 주장의 근거가 공식 DB에서 확인되었습니다.'
                       : (${result.summary['등급'] == '주의'} ? '일부 주장은 근거가 부족하거나 인증이 만료되었습니다.'
                       : (${result.summary['등급'] == '경고'} ? '공식 DB에서 근거를 확인하지 못한 주장이 있습니다.'
-                      : '인증 DB만으로는 판정할 수 없는 주장이 포함되어 있습니다.'))">
+                      : '인증 DB만으로는 판정할 수 없는 주장이 포함되어 있습니다.')))">
                 광고 주장의 근거가 공식 DB에서 확인되었습니다.
             </p>
 
@@ -184,6 +217,11 @@
             </div>
         </div>
     </section>
+
+    <div class="direct-preview" th:if="${filename == '(직접 입력)' and inputText != null and !#strings.isEmpty(#strings.trim(inputText))}">
+        <p class="direct-preview__label">입력한 문구</p>
+        <p class="direct-preview__text" th:text="${#strings.abbreviate(inputText, 320)}">입력 문구</p>
+    </div>
 
     <!-- 01 제품 식별 -->
     <section class="report">
@@ -475,8 +513,16 @@
         </div>
 
         <div class="empty" th:if="${#lists.isEmpty(result.claims)}">
-            <strong>환경 관련 주장을 찾지 못했습니다</strong>
-            문서에 친환경·인증·탄소 관련 문구가 없거나, 텍스트 추출이 되지 않은 경우입니다.
+            <strong>검증할 친환경·인증 주장을 찾지 못했습니다</strong>
+            <span th:if="${filename == '(직접 입력)'}">
+                입력하신 문구에 친환경·인증·탄소 관련 표현이 포함되어 있지 않습니다. 업체명·제품명과 친환경 광고 문구(예: KCC 숲으로 올인원 — 환경표지 인증, 무독성 친환경 페인트)를 함께 입력해 다시 검증해 주세요.
+            </span>
+            <span th:unless="${filename == '(직접 입력)'}">
+                문서에 친환경·인증·탄소 관련 문구가 없거나, 스캔 문서에서 텍스트가 추출되지 않은 경우입니다.
+            </span>
+            <div class="empty__actions">
+                <a class="btn btn--ghost" th:href="@{/}">다시 입력하기</a>
+            </div>
         </div>
     </section>
 
@@ -730,6 +776,12 @@
   input.addEventListener('keydown', function (e) {
     if (e.key === 'Enter') { e.preventDefault(); doSearch(); }
   });
+})();
+(function () {
+  var nos = document.querySelectorAll('section.report .report__no');
+  for (var i = 0; i < nos.length; i++) {
+    nos[i].textContent = (i < 9 ? '0' : '') + (i + 1);
+  }
 })();
 </script>
 
