@@ -416,18 +416,23 @@ def search():
     params = []
     if q:
         scope = scope if scope in ("name", "company", "model") else "all"
+        tokens = [t for t in q.split() if t][:6]
         if scope == "name":
-            where.append("p.name LIKE ?")
-            params.append("%" + q + "%")
+            for tok in tokens:
+                where.append("p.name LIKE ?")
+                params.append("%" + tok + "%")
         elif scope == "company":
-            where.append("p.company LIKE ?")
-            params.append("%" + q + "%")
+            for tok in tokens:
+                where.append("p.company LIKE ?")
+                params.append("%" + tok + "%")
         elif scope == "model":
-            where.append("p.model LIKE ?")
-            params.append("%" + q + "%")
+            for tok in tokens:
+                where.append("p.model LIKE ?")
+                params.append("%" + tok + "%")
         else:
-            where.append("(p.name LIKE ? OR p.company LIKE ? OR p.model LIKE ?)")
-            params.extend(["%" + q + "%", "%" + q + "%", "%" + q + "%"])
+            for tok in tokens:
+                where.append("(p.name LIKE ? OR p.company LIKE ? OR p.model LIKE ?)")
+                params.extend(["%" + tok + "%", "%" + tok + "%", "%" + tok + "%"])
     if category:
         where.append("p.category_group = ?")
         params.append(category)

@@ -1008,17 +1008,41 @@ class DB:
             (pid,))]
 
     def related_certs(self, product):
-        """같은 제품명과 같은 법인의 공장별 레코드에서 인증을 함께 모은다."""
+        """같은 제품명 또는 같은 나라장터 물품식별번호(G2B)를 공유하는 동일 법인 레코드에서 인증을 함께 모은다."""
         name_m = product.get("name_match")
-        if not name_m:
-            return []
         certs = []
-        rows = self.con.execute(
-            "SELECT id, company_match FROM products WHERE name_match = ? AND id != ?",
-            (name_m, product["id"])).fetchall()
-        for row in rows:
-            if self.same_company_family(product.get("company_match"), row["company_match"]):
-                certs.extend(self.product_certs(row["id"]))
+        seen_pids = {product["id"]}
+        if name_m:
+            rows = self.con.execute(
+                "SELECT id, company_match FROM products WHERE name_match = ? AND id != ?",
+                (name_m, product["id"])).fetchall()
+            for row in rows:
+                if self.same_company_family(product.get("company_match"), row["company_match"]):
+                    certs.extend(self.product_certs(row["id"]))
+                    seen_pids.add(row["id"])
+        raw_g2b = product.get("g2b_ids") or ""
+        if raw_g2b and raw_g2b not in ("[]", ""):
+            try:
+                my_g2b = {str(x).strip() for x in json.loads(raw_g2b) if str(x).strip()}
+            except Exception:
+                my_g2b = set()
+            comp_m = product.get("company_match")
+            if my_g2b and comp_m:
+                rows = self.con.execute(
+                    "SELECT id, g2b_ids FROM products "
+                    "WHERE company_match = ? AND id != ? "
+                    "AND g2b_ids IS NOT NULL AND g2b_ids <> '' AND g2b_ids <> '[]'",
+                    (comp_m, product["id"])).fetchall()
+                for row in rows:
+                    if row["id"] in seen_pids:
+                        continue
+                    try:
+                        other_g2b = {str(x).strip() for x in json.loads(row["g2b_ids"]) if str(x).strip()}
+                    except Exception:
+                        continue
+                    if my_g2b & other_g2b:
+                        certs.extend(self.product_certs(row["id"]))
+                        seen_pids.add(row["id"])
         return certs
 
     def product_prices(self, pid):

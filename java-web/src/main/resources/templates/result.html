@@ -267,10 +267,12 @@
                                 <b th:text="${g.product != null ? g.product.name : '제품 미식별'}">제품</b>
                                 <span th:if="${g.product != null and g.product.company != null}" th:text="'(' + ${g.product.company} + ')'">(업체)</span>
                                 <span class="hint">p.<span th:each="pg, st : ${g.pages}" th:text="${pg} + ${st.last ? '' : ', '}"></span></span>
+                                <span class="hint" th:if="${g.product != null}"
+                                      th:text="${!#lists.isEmpty(g.certs)} ? '· 인증 ' + ${#lists.size(g.certs)} + '건' : '· DB 인증 없음'">· 인증 1건</span>
                             </span>
                             <span class="badge"
-                                  th:classappend="${g.summary['등급'] == '정상'} ? 'badge--ok' : (${g.summary['등급'] == '주의'} ? 'badge--warn' : (${g.summary['등급'] == '경고'} ? 'badge--bad' : 'badge--unknown'))"
-                                  th:text="${g.summary['등급']}">판정</span>
+                                  th:classappend="${#lists.isEmpty(g.claims)} ? 'badge--unknown' : (${g.summary['등급'] == '정상'} ? 'badge--ok' : (${g.summary['등급'] == '주의'} ? 'badge--warn' : (${g.summary['등급'] == '경고'} ? 'badge--bad' : 'badge--unknown')))"
+                                  th:text="${#lists.isEmpty(g.claims)} ? '주장 없음' : ${g.summary['등급']}">판정</span>
                         </li>
                     </ul>
                 </div>
