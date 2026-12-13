@@ -252,10 +252,15 @@ def extract_pdf(data, max_pages=MAX_PDF_PAGES, ocr_max_pages=MAX_OCR_PAGES,
     text = "\n".join(pages)
     text_pages = min(total, max_pages)
 
-    text_per_page = len(text) / max(len(pages), 1)
-    if text_per_page >= 20 or not allow_ocr:
-        return {"text": text, "method": "text", "pages": total,
-                "text_pages": text_pages, "ocr_pages": 0, "page_texts": pages}
+    cid_matches = re.findall(r"\(cid:\d+\)", text)
+    cid_char_len = sum(len(m) for m in cid_matches)
+    readable_text = re.sub(r"\(cid:\d+\)", "", text) if cid_matches else text
+    cid_ratio = cid_char_len / max(len(text), 1)
+    text_per_page = len(readable_text.strip()) / max(len(pages), 1)
+    if (text_per_page >= 20 and cid_ratio < 0.25) or not allow_ocr:
+        clean_pages = [repair_doubled(p) for p in pages]
+        return {"text": "\n".join(clean_pages), "method": "text", "pages": total,
+                "text_pages": text_pages, "ocr_pages": 0, "page_texts": clean_pages}
 
     # 스캔 이미지 PDF → OCR 시도 (엔진 미설치 시 method="none")
     job_control.raise_if_cancelled()
@@ -521,6 +526,9 @@ class DB:
             score = 1.0
             reasons.append("제품명 전체 일치")
         elif token and token in name_m:
+            # 순수 숫자 토큰(예: '1000', '18602')만으로 일부 일치하는 오매칭을 막는다.
+            if token.isdigit() and len(token) < 6:
+                return 0, [], False
             ratio = len(token) / max(name_len, 1)
             score = min(0.86, max(0.34, ratio * 0.95))
             reasons.append("제품명 일부 일치")
@@ -550,7 +558,10 @@ class DB:
             context = True
             reasons.append("나라장터 식별번호 일치")
 
-        if name_len <= 3 and not context:
+        if name_m.isdigit() and "업체명 일치" not in reasons and "나라장터 식별번호 일치" not in reasons:
+            score = min(score, 0.40)
+            reasons.append("숫자 제품명, 업체 확인 필요")
+        elif name_len <= 3 and not context:
             score = min(score, 0.42)
             reasons.append("짧은 제품명, 업체/모델 확인 필요")
         elif name_len <= 4 and not context and score < 0.99:
@@ -592,67 +603,136 @@ class DB:
                 if token not in candidate_map[pid]["tokens"]:
                     candidate_map[pid]["tokens"].append(token)
 
-        for tok in useful[:60]:
-            t = clean(tok)
-            if len(t) < 2:
-                continue
+        # 0) 문서 앞부분(제목·개요)의 토큰·구문은 인덱스(name_match = ?)로 즉시 정확 조회한다.
+        #    토큰 길이 정렬·LIMIT 30 때문에 본 제품명(예: 숲으로올인원)이 밀리는 문제를 방지한다.
+        head_words = re.findall(r"[가-힣A-Za-z0-9]{2,}", text[:1500])
+        head_queries = []
+        seen_hq = set()
+        for w in head_words[:40]:
+            cw = clean(w)
+            if len(cw) >= 3 and not cw.isdigit() and cw not in claim_words and cw not in seen_hq:
+                seen_hq.add(cw)
+                head_queries.append((cw, w))
+        for sz in (2, 3):
+            for st in range(min(30, max(0, len(head_words) - sz + 1))):
+                ph = clean("".join(head_words[st:st + sz]))
+                if 4 <= len(ph) <= 30 and not ph.isdigit() and ph not in seen_hq:
+                    seen_hq.add(ph)
+                    head_queries.append((ph, ph))
+        for cq, raw_tok in head_queries[:80]:
             rows = self.con.execute(
-                "SELECT * FROM products WHERE name_match LIKE ? LIMIT 30",
-                ("%" + t + "%",)).fetchall()
-            if len(t) <= 5:
-                rows += self.con.execute(
-                    "SELECT * FROM products WHERE name_match = ? LIMIT 1000",
-                    (t,)).fetchall()
-            collect(rows, tok)
-            if len(candidate_order) >= 800:
-                break
+                "SELECT * FROM products WHERE name_match = ? LIMIT 50",
+                (cq,)).fetchall()
+            if rows:
+                collect(rows, raw_tok)
 
-        # 띄어쓰기로 나뉜 제품명은 2~3개 연속 단어를 묶어 다시 찾는다.
-        if len(candidate_order) < 200:
-            words = re.findall(r"[가-힣A-Za-z0-9]{2,}", text)
-            phrases = []
-            for size in (3, 2):
-                for start in range(max(0, len(words) - size + 1)):
-                    phrase = clean("".join(words[start:start + size]))
-                    if len(phrase) < 4 or phrase in phrases:
-                        continue
-                    digit_ratio = (
-                        sum(ch.isdigit() for ch in phrase) / max(1, len(phrase)))
-                    if digit_ratio > 0.5:
-                        continue
-                    phrases.append(phrase)
-            phrases.sort(
-                key=lambda p: (any(s in p for s in _COMPANY_SUFFIXES) or "관" in p[-2:],
-                               len(p)),
-                reverse=True)
-            for phrase in phrases[:80]:
-                rows = self.con.execute(
-                    "SELECT * FROM products WHERE name_match LIKE ? LIMIT 20",
-                    ("%" + phrase + "%",)).fetchall()
-                collect(rows, phrase)
-
-        # 업체명으로도 후보를 찾아, 짧거나 흔한 제품명의 누락을 줄인다.
-        company_tokens = sorted(
-            {token for token in re.findall(r"[가-힣A-Za-z0-9]{3,}", text)},
-            key=lambda t: (0 if any(s in t for s in _COMPANY_SUFFIXES) else 1,
-                           _token_priority(t)))[:12]
-        for token in company_tokens:
-            t = clean(token)
-            rows = self.con.execute(
-                "SELECT * FROM products WHERE company_match LIKE ? LIMIT 30",
-                ("%" + t + "%",)).fetchall()
-            collect(rows, token)
-
-        # 문서에 업체명(한글·법인표기·괄호영문·이니셜·사업자번호·수집 영문사전)이 있으면 후보에 넣는다.
+        # 1) 문서에 업체명(한글·법인표기·괄호영문·이니셜·사업자번호·수집 영문사전)이 있으면
+        #    LIMIT 30으로 자르지 않고 해당 업체의 전체 제품 중 문서와 겹치는 행을 모두 후보에 넣는다.
         seeded_before = set(candidate_map)
         company_ctx = _build_text_company_context(self, text)
         doc_companies = company_ctx["doc_companies"]
-        for company_clean in doc_companies:
-            rows = self.con.execute(
-                "SELECT * FROM products WHERE company_match = ? LIMIT 30",
-                (company_clean,)).fetchall()
-            collect(rows, company_clean)
+        doc_clean_tokens = {
+            clean(tok) for tok in tokens
+            if len(clean(tok)) >= 3 and not clean(tok).isdigit()
+            and clean(tok) not in claim_words
+        }
+        if doc_companies:
+            comp_list = doc_companies[:25]
+            placeholders = ",".join("?" for _ in comp_list)
+            comp_rows = self.con.execute(
+                "SELECT * FROM products WHERE company_match IN (%s)" % placeholders,
+                comp_list).fetchall()
+            for r in comp_rows:
+                nm = clean(r["name_match"] or "")
+                if not nm:
+                    continue
+                matched_tok = None
+                if len(nm) >= 3 and nm in flat:
+                    matched_tok = nm
+                else:
+                    for dt in doc_clean_tokens:
+                        if len(dt) >= 3 and dt in nm:
+                            matched_tok = dt
+                            break
+                    if matched_tok is None and self._g2b_hits(dict(r), flat) > 0:
+                        matched_tok = r["company_match"] or nm
+                if matched_tok is not None:
+                    collect([r], matched_tok)
         seeded_new = set(candidate_map) - seeded_before
+
+        # 2) 이미 앞부분 제목 정확 일치 + (업체명 일치 또는 긴 고유 제품명)을 찾았다면
+        #    불필요한 60회 전체 LIKE 풀스캔을 건너뛰어 속도를 크게 높인다.
+        fast_exact_hit = False
+        has_company_candidate = any(
+            _company_matches_flat(
+                clean(candidate_map[p2]["product"].get("company_match") or ""),
+                flat, company_ctx=company_ctx,
+                company_raw=candidate_map[p2]["product"].get("company"))
+            for p2 in candidate_order
+        )
+        for pid in candidate_order:
+            prod = candidate_map[pid]["product"]
+            nm = clean(prod.get("name_match") or "")
+            if not nm or len(nm) < 4 or nm not in flat[:1200]:
+                continue
+            cm = clean(prod.get("company_match") or "")
+            comp_ok = _company_matches_flat(
+                cm, flat, company_ctx=company_ctx, company_raw=prod.get("company"))
+            if comp_ok or (not has_company_candidate and len(nm) >= 5 and nm in flat[:80]):
+                fast_exact_hit = True
+                break
+
+        if not fast_exact_hit:
+            for tok in useful[:60]:
+                t = clean(tok)
+                if len(t) < 2:
+                    continue
+                rows = self.con.execute(
+                    "SELECT * FROM products WHERE name_match LIKE ? LIMIT 30",
+                    ("%" + t + "%",)).fetchall()
+                if len(t) <= 5:
+                    rows += self.con.execute(
+                        "SELECT * FROM products WHERE name_match = ? LIMIT 1000",
+                        (t,)).fetchall()
+                collect(rows, tok)
+                if len(candidate_order) >= 800:
+                    break
+
+            # 띄어쓰기로 나뉜 제품명은 2~3개 연속 단어를 묶어 다시 찾는다.
+            if len(candidate_order) < 200:
+                words = re.findall(r"[가-힣A-Za-z0-9]{2,}", text)
+                phrases = []
+                for size in (3, 2):
+                    for start in range(max(0, len(words) - size + 1)):
+                        phrase = clean("".join(words[start:start + size]))
+                        if len(phrase) < 4 or phrase in phrases:
+                            continue
+                        digit_ratio = (
+                            sum(ch.isdigit() for ch in phrase) / max(1, len(phrase)))
+                        if digit_ratio > 0.5:
+                            continue
+                        phrases.append(phrase)
+                phrases.sort(
+                    key=lambda p: (any(s in p for s in _COMPANY_SUFFIXES) or "관" in p[-2:],
+                                   len(p)),
+                    reverse=True)
+                for phrase in phrases[:80]:
+                    rows = self.con.execute(
+                        "SELECT * FROM products WHERE name_match LIKE ? LIMIT 20",
+                        ("%" + phrase + "%",)).fetchall()
+                    collect(rows, phrase)
+
+            # 업체명으로도 후보를 찾아, 짧거나 흔한 제품명의 누락을 줄인다.
+            company_tokens = sorted(
+                {token for token in re.findall(r"[가-힣A-Za-z0-9]{3,}", text)},
+                key=lambda t: (0 if any(s in t for s in _COMPANY_SUFFIXES) else 1,
+                               _token_priority(t)))[:12]
+            for token in company_tokens:
+                t = clean(token)
+                rows = self.con.execute(
+                    "SELECT * FROM products WHERE company_match LIKE ? LIMIT 30",
+                    ("%" + t + "%",)).fetchall()
+                collect(rows, token)
 
         scored = []
         for pid in candidate_order:
@@ -704,6 +784,9 @@ class DB:
                     best_context = context
                     best_query = tok
             if best_score > 0:
+                in_title = bool(
+                    name_clean and len(name_clean) >= 4
+                    and name_clean in flat[:45])
                 in_head = bool(
                     name_clean and len(name_clean) >= 3
                     and name_clean in flat[:1200])
@@ -715,6 +798,7 @@ class DB:
                     "company_hit": "업체명 일치" in best_reasons,
                     "model_hit": "모델명 일치" in best_reasons,
                     "g2b_hits": g2b_hits,
+                    "in_title": in_title,
                     "in_head": in_head,
                     "freq": freq,
                 })
@@ -727,6 +811,7 @@ class DB:
                  and x["match_score"] >= threshold),
             x["g2b_hits"] > 0 and x["company_hit"],
             x["match_score"],
+            x["in_title"],
             x["in_head"],
             min(x["freq"], 20),
             x["g2b_hits"],
@@ -760,17 +845,19 @@ class DB:
 
         top = scored[0]
 
-        # 문서에 DB 등록 업체명이 명시돼 있는데, 그 업체 후보가 임계값을 넘지 못했다고 해서
-        # 제품명 일부만 겹치는 타사 제품으로 자동 확정하지 않는다.
-        if (doc_company_scored and not top["company_hit"]
-                and not top["model_hit"] and top["match_score"] < 1.0):
+        # 문서에 DB 등록 업체명이 명시돼 있는데, 본문에 한 번도 안 나온 타사 제품으로
+        # 자동 확정하지 않는다. (유통 카탈로그처럼 본문에 제조사명이 있으면 company_hit=True라 허용)
+        if doc_company_scored and not top["company_hit"] and not top["model_hit"]:
             own_top = doc_company_scored[0]
-            return None, {
-                "product": own_top["product"], "query": own_top["query"],
-                "match_score": round(own_top["match_score"], 3),
-                "ambiguous": False, "candidate_count": len(doc_company_scored),
-                "candidates": candidates,
-            }
+            if own_top["match_score"] >= threshold:
+                top = own_top
+            else:
+                return None, {
+                    "product": own_top["product"], "query": own_top["query"],
+                    "match_score": round(own_top["match_score"], 3),
+                    "ambiguous": False, "candidate_count": len(doc_company_scored),
+                    "candidates": candidates,
+                }
 
         same_name = [
             x for x in scored
@@ -788,10 +875,10 @@ class DB:
         ), reverse=True)
         top = same_name[0]
 
-        # 같은 업체의 부분 일치 후보 중 인증 정보가 비어 있는 조달행이 먼저 잡혔다면,
+        # 같은 업체의 후보 중 인증 정보가 비어 있는 조달행이 먼저 잡혔다면,
         # 같은 업체에서 임계값을 넘고 인증 기록이 있는 후보를 우선한다.
         if (top["company_hit"] and top["match_score"] >= threshold
-                and top["match_score"] < 0.99 and top.get("cert_count", 0) == 0):
+                and top.get("cert_count", 0) == 0):
             same_company_valid = [
                 x for x in scored
                 if x["company_hit"]
@@ -1871,6 +1958,20 @@ def verify_text(text, db=None, forced_product_id=None, page_texts=None):
                 cfg.lookup_values(c.get("cert_no") or "") & hit_values for c in certs):
             cert_no_hit = hit
             break
+        # 강한 인증번호가 같은 업체의 다른 규격/파생 제품행에 등록된 경우 해당 인증도 근거로 합친다.
+        if (_cert_number_strong(text, no)
+                and db.same_company_family(hit.get("company"), product.get("company"))):
+            cert_no_hit = hit
+            seen_ids = {c.get("id") for c in certs}
+            seen_keys = {(c.get("scheme"), c.get("cert_no"), c.get("cert_end")) for c in certs}
+            for hc in db.product_certs(hit["id"]):
+                if not (cfg.lookup_values(hc.get("cert_no") or "") & hit_values):
+                    continue
+                key = (hc.get("scheme"), hc.get("cert_no"), hc.get("cert_end"))
+                if hc.get("id") not in seen_ids and key not in seen_keys:
+                    certs.append(hc)
+                    seen_ids.add(hc.get("id"))
+                    seen_keys.add(key)
 
     # 같은 제품명의 공장별 레코드에 있는 인증도 근거로 합친다.
     if product is not None:
