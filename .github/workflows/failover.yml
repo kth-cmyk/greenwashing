@@ -87,7 +87,14 @@ jobs:
           (steps.probe.outputs.mode == 'check' && steps.probe.outputs.site_ok == 'false')
         env:
           DUCKDNS_TOKEN: ${{ secrets.DUCKDNS_TOKEN }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
         run: |
+          notify_discord() {
+            [ -n "$DISCORD_WEBHOOK_URL" ] || return 0
+            curl -sS -X POST -H "Content-Type: application/json" \
+              -d "{\"content\": \"$1\"}" "$DISCORD_WEBHOOK_URL" >/dev/null || true
+          }
+
           echo "⚠️ NAS 무응답(또는 강제 전환) 감지 — Azure 백업 VM 기동을 시작합니다."
           az vm start --resource-group "$AZURE_RG" --name "$AZURE_VM"
           az vm update --resource-group "$AZURE_RG" --name "$AZURE_VM" --set tags.failover_active=true >/dev/null
@@ -109,6 +116,7 @@ jobs:
 
           if [ "$READY" != "true" ]; then
             echo "❌ Azure VM이 100초 내에 200 응답을 주지 않았습니다."
+            notify_discord "❌ **[그린워싱 백업 오류]** 집 NAS 무응답으로 Azure VM(\`${AZURE_IP}\`)을 켰으나 100초 내 HTTP 200 응답이 없습니다. 확인이 필요합니다."
             exit 1
           fi
 
@@ -117,8 +125,11 @@ jobs:
           echo "DuckDNS update result: $RES"
           if [ "$RES" != "OK" ]; then
             echo "❌ DuckDNS 전환 실패: $RES"
+            notify_discord "❌ **[그린워싱 백업 오류]** Azure VM(\`${AZURE_IP}\`)은 기동됐으나 DuckDNS 전환이 실패했습니다(\`${RES}\`). 임시 접속: http://${AZURE_IP}"
             exit 1
           fi
+
+          notify_discord "🚨 **[그린워싱 Azure 백업 가동]** 집 NAS 무응답이 감지되어 Azure 백업 서버를 기동했습니다.\\n- 도메인: https://${DOMAIN} → \`${AZURE_IP}\`\\n- 상태: HTTP 200 정상 응답 (모드: \`${{ steps.probe.outputs.mode }}\`)"
 
           {
             echo "### 🚨 Azure 백업 서버 자동 전환 완료"
@@ -133,6 +144,8 @@ jobs:
            steps.probe.outputs.site_ok == 'true' &&
            steps.probe.outputs.current_ip != env.AZURE_KNOWN_IP &&
            steps.probe.outputs.azure_awake == 'true')
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
         run: |
           TAG=$(az vm show --resource-group "$AZURE_RG" --name "$AZURE_VM" --query "tags.failover_active" -o tsv 2>/dev/null | tr -d '[:space:]')
           echo "VM tag failover_active=${TAG:-none}"
@@ -141,6 +154,11 @@ jobs:
             echo "✅ NAS 정상 복구(또는 수동 중지 요청) — Azure VM을 할당 해제하여 크레딧을 절약합니다."
             az vm update --resource-group "$AZURE_RG" --name "$AZURE_VM" --set tags.failover_active=false >/dev/null || true
             az vm deallocate --resource-group "$AZURE_RG" --name "$AZURE_VM" --no-wait
+            if [ -n "$DISCORD_WEBHOOK_URL" ]; then
+              curl -sS -X POST -H "Content-Type: application/json" \
+                -d "{\"content\": \"✅ **[그린워싱 Azure 백업 중지]** 집 NAS(\`${{ steps.probe.outputs.current_ip }}\`) 정상 복구가 확인되어 Azure VM을 자동 중지(할당 해제)했습니다. (모드: \`${{ steps.probe.outputs.mode }}\`)\"}" \
+                "$DISCORD_WEBHOOK_URL" >/dev/null || true
+            fi
             {
               echo "### 💤 Azure 백업 VM 자동 중지 (할당 해제)"
               echo "- **사유**: 집 NAS 정상 복구 확인 (\`${{ steps.probe.outputs.current_ip }}\`)"
