@@ -286,29 +286,30 @@
                         <p class="eyebrow">Sources</p>
                         <h3>데이터 출처</h3>
                     </div>
-                    <span class="hint" th:text="${#lists.size(stats['sources'].?[#this['enabled'] == true])} + ' channels'">8 channels</span>
+                    <span class="hint" th:text="${#lists.size(stats['sources'].?[#this['enabled'] == true and #this['record_count'] > 0])} + ' channels'">7 channels</span>
                 </div>
                 <ul class="rows">
-                    <li th:each="s : ${stats['sources']}" th:if="${s['enabled']}">
+                    <li th:each="s : ${stats['sources']}" th:if="${s['enabled'] and s['record_count'] > 0}">
                         <span class="k">
-                            <span th:text="${s['name']}">출처</span>
+                            <a th:if="${s['url'] != null and s['url'] != ''}"
+                               th:href="${s['url']}" target="_blank" rel="noopener noreferrer"
+                               th:text="${s['display_name'] ?: s['name']}"
+                               style="color:inherit; text-decoration:underline; text-underline-offset:3px;">출처</a>
+                            <span th:if="${s['url'] == null or s['url'] == ''}"
+                                  th:text="${s['display_name'] ?: s['name']}">출처</span>
+                            <small th:if="${s['site_label'] != null and s['site_label'] != ''}"
+                                   th:text="${s['site_label']}"></small>
                             <small th:if="${s['basis_display'] != ''}"
                                    th:text="'기준 ' + ${s['basis_display']}"></small>
-                            <small th:if="${s['collected_display'] != ''}"
-                                   th:text="'수집 ' + ${s['collected_display']}"></small>
-                            <small th:if="${s['applied_display'] != ''}"
-                                   th:text="'반영 ' + ${s['applied_display']}"></small>
-                            <small th:if="${!s['enabled'] or !s['is_authoritative']}"
-                                   th:text="${s['note']}"></small>
                         </span>
                         <span class="v">
-                            <span th:text="${s['enabled'] ? #numbers.formatInteger(s['record_count'], 0, 'COMMA') + '건' : '—'}">0건</span><br>
-                            <span th:text="${s['status_label'] + (s['is_authoritative'] ? ' · 기준' : '')}">수집 전</span>
+                            <span th:text="${#numbers.formatInteger(s['record_count'], 0, 'COMMA') + '건'}">0건</span><br>
+                            <span th:text="${s['status_label'] + (s['is_authoritative'] ? ' · 기준' : '')}">반영 완료</span>
                         </span>
                     </li>
                 </ul>
                 <p class="footnote" th:if="${#lists.isEmpty(stats['sources'])}">출처 정보를 불러오지 못했습니다.</p>
-                <p class="footnote">기준일이 최신인 자료가 우선합니다. 같은 날짜면 파일, 크롤링, API 순입니다.</p>
+                <p class="footnote">각 기관의 공식 공개 자료를 수집하며, 기준일이 최신인 자료를 우선 반영합니다.</p>
             </div>
 
             <div class="card">
@@ -319,13 +320,18 @@
                     </div>
                     <span class="hint"
                           th:if="${coverage != null and coverage['all'] != null}"
-                          th:text="${coverage['all']['summary']['full'] + coverage['all']['summary']['partial']} + '종'">6종</span>
+                          th:text="${coverage['all']['summary']['full'] + coverage['all']['summary']['partial']} + '종'">7종</span>
                 </div>
                 <ul class="rows" th:if="${coverage != null and coverage['all'] != null}">
                     <li th:each="item : ${coverage['all']['items']}"
                         th:if="${item['status'] != '범위 밖'}">
                         <span class="k">
-                            <span th:text="${item['name']}">환경표지</span>
+                            <a th:if="${item['url'] != null and item['url'] != ''}"
+                               th:href="${item['url']}" target="_blank" rel="noopener noreferrer"
+                               th:text="${item['name']}"
+                               style="color:inherit; text-decoration:underline; text-underline-offset:3px;">환경표지</a>
+                            <span th:if="${item['url'] == null or item['url'] == ''}"
+                                  th:text="${item['name']}">환경표지</span>
                             <small th:text="${item['organization']}">한국환경산업기술원</small>
                         </span>
                         <span class="v">

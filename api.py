@@ -631,6 +631,20 @@ def _short_time(value):
     return str(value).replace("T", " ")[:16]
 
 
+SOURCE_DISPLAY = {
+    "mat_file": ("에코스퀘어 · 친환경건설자재정보", "https://www.ecosq.or.kr", "한국환경산업기술원 (ecosq.or.kr)"),
+    "mat_api": ("공공데이터포털 · 친환경건설자재정보 API", "https://www.data.go.kr/data/15067983/fileData.do", "공공데이터포털 (data.go.kr)"),
+    "label_file": ("에코스퀘어 · 환경표지 인증제품 현황", "https://www.ecosq.or.kr", "한국환경산업기술원 (ecosq.or.kr)"),
+    "label_api": ("공공데이터포털 · 환경표지 인증현황 API", "https://www.data.go.kr/data/15043624/fileData.do", "공공데이터포털 (data.go.kr)"),
+    "epd_file": ("에코스퀘어 · 환경성적표지·저탄소 현황", "https://www.ecosq.or.kr", "한국환경산업기술원 (ecosq.or.kr)"),
+    "epd_api": ("공공데이터포털 · 환경성적표지 현황 API", "https://www.data.go.kr/data/15089157/fileData.do", "공공데이터포털 (data.go.kr)"),
+    "kaca_crawl": ("한국공기청정협회 · 친환경건축자재(HB마크)", "https://www.kaca.or.kr", "한국공기청정협회 (kaca.or.kr)"),
+    "energy_api": ("한국에너지공단 · 효율관리기자재(에너지효율등급)", "https://eep.energy.or.kr", "한국에너지공단 (eep.energy.or.kr)"),
+    "label_api_history": ("공공데이터포털 · 환경표지 과거 인증 이력", "https://www.data.go.kr/data/15043624/fileData.do", "공공데이터포털 (data.go.kr)"),
+    "epd_api_history": ("공공데이터포털 · 환경성적표지 과거 인증 이력", "https://www.data.go.kr/data/15089157/fileData.do", "공공데이터포털 (data.go.kr)"),
+}
+
+
 def _source_rows(con):
     con.row_factory = sqlite3.Row
     try:
@@ -660,6 +674,13 @@ def _source_rows(con):
         row["enabled"] = bool(row["enabled"])
         row["is_authoritative"] = bool(row["is_authoritative"])
         row["record_count"] = row["record_count"] or 0
+        disp = SOURCE_DISPLAY.get(row["source_id"])
+        if disp:
+            row["display_name"], row["url"], row["site_label"] = disp
+        else:
+            row["display_name"] = row["name"]
+            row["url"] = ""
+            row["site_label"] = ""
         row["file"] = row["name"]
         row["records"] = row["record_count"]
         row["basis_display"] = row["basis_date"] or ""
