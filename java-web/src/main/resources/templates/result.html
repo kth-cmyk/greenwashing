@@ -121,13 +121,14 @@
 
         <p class="hero__eyebrow" th:text="${reportMode == 'final'} ? 'Final Verification Report'
                  : (${reportMode == 'auto'} ? 'Automatic Analysis Report' : 'Verification Report')">Verification Report</p>
-        <h1 class="hero__title hero__title--sm" th:text="${filename}">파일명</h1>
+        <h1 class="hero__title hero__title--sm"
+            th:text="${filename == '(직접 입력)'} ? (${result.product.found and result.product.name != null} ? ${result.product.name} : '문구 직접 입력 검증') : ${filename}">파일명</h1>
 
         <div class="meta-row">
             <span class="chip"
                   th:if="${result['language_label'] != null and !(filename == '(직접 입력)' and #lists.isEmpty(result.claims) and result['language_label'] == 'English')}"
                   th:text="${result['language_label']}">한국어</span>
-            <span class="chip" th:if="${filename == '(직접 입력)'}">문구 직접 입력</span>
+            <span class="chip" th:if="${filename == '(직접 입력)'}">직접 입력</span>
             <span class="chip" th:if="${result['extract']?.pages != null}"
                   th:text="'PDF ' + ${result['extract']['pages']} + '쪽'">PDF</span>
             <span class="chip" th:if="${result['extract']?.page_truncated}"
