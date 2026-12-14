@@ -1117,13 +1117,18 @@ def _scheme_support(scheme):
 
 
 def _cert_matches_claim(cert, meta):
-    if cert.get("scheme") not in meta["schemes"]:
+    scheme = cert.get("scheme")
+    if scheme not in meta["schemes"]:
         return False
     cert_type = (cert.get("cert_type") or "").strip()
     reason = (cert.get("cert_reason") or "").strip()
     wanted_type = (meta.get("cert_type") or "").strip()
     if wanted_type and wanted_type not in cert_type and wanted_type not in reason:
         return False
+    # HB마크처럼 제도 자체가 VOC·포름알데히드·실내공기질 방출량을 직접 검증하는 경우
+    # 인증사유 텍스트에 키워드가 별도 기재되지 않아도 일치로 인정한다.
+    if scheme in (meta.get("direct_schemes") or []):
+        return True
     keywords = meta.get("reason_keywords") or []
     if keywords:
         haystack = (reason + " " + cert_type).upper()
@@ -1141,6 +1146,9 @@ def _cert_status(cert, t):
         return "cancelled"
     end = (cert.get("cert_end") or "").strip()
     if not end:
+        # 효율관리기자재(에너지소비효율등급)는 유효기간 만료제가 아닌 모델 신고·등급제다.
+        if cert.get("scheme") == "에너지소비효율":
+            return "valid"
         return "unknown"
     if end >= t:
         return "valid"
@@ -1210,6 +1218,13 @@ def judge_claims(claims, certs, product_found, as_of=None):
 
         scheme_certs = [c for c in certs if c.get("scheme") in meta["schemes"]]
         if not scheme_certs:
+            if meta.get("partial_missing_verdict") == "판정 불가":
+                results.append(dict(
+                    base, verdict="판정 불가",
+                    reason="에너지소비효율 DB(건축 설비 4개 품목)에서 해당 제품을 찾지 못했습니다. 일반 자재는 별도 시험성적서 확인이 필요합니다.",
+                    evidence=None,
+                ))
+                continue
             results.append(dict(
                 base, verdict="경고",
                 reason="공식 DB에서 관련 근거(인증/시험성적서)를 찾을 수 없음",
@@ -1240,10 +1255,19 @@ def judge_claims(claims, certs, product_found, as_of=None):
 
         if valid:
             cert = valid[0]
+            if cert.get("scheme") == "에너지소비효율" and not (cert.get("cert_end") or "").strip():
+                grade_txt = (cert.get("cert_type") or "").strip()
+                reason_txt = "공식 인증 확인: {} {}{}".format(
+                    cert.get("scheme"),
+                    cert.get("cert_no") or "-",
+                    " ({})".format(grade_txt) if grade_txt else "",
+                )
+            else:
+                reason_txt = "공식 인증 확인: {} {} (~{})".format(
+                    cert.get("scheme"), cert.get("cert_no") or "-", cert.get("cert_end") or "-")
             results.append(dict(
                 base, verdict="확인",
-                reason="공식 인증 확인: {} {} (~{})".format(
-                    cert.get("scheme"), cert.get("cert_no") or "-", cert.get("cert_end") or "-"),
+                reason=reason_txt,
                 evidence=_cert_evidence(cert),
             ))
         elif cancelled:

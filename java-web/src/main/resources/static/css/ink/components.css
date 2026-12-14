@@ -1872,7 +1872,7 @@ a { color: inherit; }
     bottom: 0;
     z-index: 70;
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 0;
     margin: 0;
     padding: 0 0 env(safe-area-inset-bottom);
@@ -1937,8 +1937,30 @@ a { color: inherit; }
     line-height: 1.35;
   }
   .card__head .hint {
+    margin-left: 0;
     font-size: 12px;
     text-align: left;
+  }
+  .hint {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    max-width: 100%;
+    line-height: 1.5;
+  }
+  .tag {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    max-width: 100%;
+    padding-top: 2px;
+    padding-bottom: 2px;
+  }
+  .chip {
+    height: auto;
+    min-height: 24px;
+    padding: 3px 9px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    max-width: 100%;
   }
 
   .form-actions {

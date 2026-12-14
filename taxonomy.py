@@ -44,7 +44,7 @@ UNABLE_REASONS = [
     {"code": "functional_out_of_scope", "label": "기능성 주장",
      "detail": "방수, 단열, 흡음, 난연 같은 기능성은 친환경 인증 DB가 아니라 시험성적서로 확인해야 합니다."},
     {"code": "scheme_out_of_scope", "label": "인증 범위 밖",
-     "detail": "에너지효율등급, 녹색건축, 국제 인증 등은 현재 DB에 없어 판정 불가로 표시합니다."},
+     "detail": "녹색건축, 국제 인증 등은 현재 DB에 없어 판정 불가로 표시합니다."},
     {"code": "taxonomy_unknown", "label": "분류 미정의",
      "detail": "새 주장이 아직 분류표에 없으면 판정 불가로 표시합니다."},
 ]
@@ -547,6 +547,7 @@ CLAIM_TAXONOMY = {
         "subcategory": "VOC 저감",
         "verification": "cert",
         "schemes": ["환경표지", "HB마크"],
+        "direct_schemes": ["HB마크"],
         "reason_keywords": ["VOC", "휘발성", "유기화합물"],
         "cert_type": "",
         "needed": "VOC 방출량 시험성적서 또는 환경표지/HB마크 인증",
@@ -565,6 +566,7 @@ CLAIM_TAXONOMY = {
         "subcategory": "포름알데히드 저감",
         "verification": "cert",
         "schemes": ["환경표지", "HB마크"],
+        "direct_schemes": ["HB마크"],
         "reason_keywords": ["포름알데히드", "폼알데하이드", "HCHO"],
         "cert_type": "",
         "needed": "포름알데히드 방출량 시험성적서 또는 HB마크 인증",
@@ -574,6 +576,7 @@ CLAIM_TAXONOMY = {
         "subcategory": "실내공기질",
         "verification": "cert",
         "schemes": ["환경표지", "HB마크"],
+        "direct_schemes": ["HB마크"],
         "reason_keywords": ["공기질", "실내공기", "공기정화"],
         "cert_type": "",
         "needed": "실내공기질 시험성적서 또는 HB마크 인증",
@@ -583,6 +586,7 @@ CLAIM_TAXONOMY = {
         "subcategory": "실내공기질",
         "verification": "cert",
         "schemes": ["환경표지", "HB마크"],
+        "direct_schemes": ["HB마크"],
         "reason_keywords": ["새집", "실내공기", "공기질"],
         "cert_type": "",
         "needed": "실내공기질 시험성적서 또는 HB마크 인증",
@@ -725,11 +729,12 @@ CLAIM_TAXONOMY = {
     "에너지 절감·고효율 주장": {
         "attributes": [ATTR_ENERGY, ATTR_ENV],
         "subcategory": "에너지 효율",
-        "verification": "out",
-        "schemes": [],
+        "verification": "cert",
+        "schemes": ["에너지소비효율"],
         "reason_keywords": [],
         "cert_type": "",
-        "needed": "에너지효율등급 또는 에너지 절감 시험성적서",
+        "partial_missing_verdict": "판정 불가",
+        "needed": "에너지소비효율등급(건축 설비 4개 품목) 또는 에너지 절감 시험성적서",
     },
     "물 절약·절수 주장": {
         "attributes": [ATTR_WATER, ATTR_ENV],
@@ -794,5 +799,6 @@ def classify_claim(name):
     out = dict(entry)
     out["attributes"] = list(entry["attributes"])
     out["schemes"] = list(entry["schemes"])
+    out["direct_schemes"] = list(entry.get("direct_schemes") or [])
     out["reason_keywords"] = list(entry["reason_keywords"])
     return out

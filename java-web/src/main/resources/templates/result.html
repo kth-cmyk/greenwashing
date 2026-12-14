@@ -7,8 +7,8 @@
     <title th:text="${reportMode == 'final'} ? '최종 검증 보고서 — 그린워싱 위험 신호 검증'
                      : (${reportMode == 'auto'} ? '자동 분석 결과 — 그린워싱 위험 신호 검증'
                      : '검증 결과 — 그린워싱 위험 신호 검증')">검증 결과 — 그린워싱 위험 신호 검증</title>
-    <link rel="stylesheet" th:href="@{/css/ink/tokens.css(v='20261213a')}">
-    <link rel="stylesheet" th:href="@{/css/ink/components.css(v='20261213a')}">
+    <link rel="stylesheet" th:href="@{/css/ink/tokens.css(v='20261214a')}">
+    <link rel="stylesheet" th:href="@{/css/ink/components.css(v='20261214a')}">
     <style>
         .report-mode {
             display: flex;
@@ -437,21 +437,25 @@
                         </td>
                         <td data-label="인증번호" class="num" th:text="${c.cert_no}">인증번호</td>
                         <td data-label="유효기간" class="num"
-                            th:text="${(c.cert_start == null or c.cert_start == '') and (c.cert_end == null or c.cert_end == '') ? '기간 미상' : (c.cert_start ?: '—') + ' ~ ' + (c.cert_end ?: '—')}">2024-01-01 ~ 2027-01-01</td>
+                            th:text="${(c.cert_start == null or c.cert_start == '') and (c.cert_end == null or c.cert_end == '') ? (c.scheme == '에너지소비효율' ? '상시 (신고제)' : '기간 미상') : (c.cert_start ?: '—') + ' ~ ' + (c.cert_end ?: '—')}">2024-01-01 ~ 2027-01-01</td>
                         <td data-label="상태">
-                            <span class="badge badge--bad"
-                                  th:if="${(c.cancel_date != null and c.cancel_date != '') or c.status == 'cancelled'}"
-                                  th:text="${c.cancel_date != null and c.cancel_date != ''} ? '취소 ' + ${c.cancel_date} : '인증 취소'">취소 2026-06-25</span>
-                            <span class="badge badge--unknown"
-                                  th:if="${!((c.cancel_date != null and c.cancel_date != '') or c.status == 'cancelled') and (c.cert_end == null or c.cert_end == '')}">기간 미상</span>
-                            <span class="badge badge--warn"
-                                  th:if="${!((c.cancel_date != null and c.cancel_date != '') or c.status == 'cancelled') and c.cert_end != null and c.cert_end != '' and result['as_of'] != null and c.cert_end.compareTo(result['as_of']) < 0}">만료</span>
-                            <span class="badge badge--ok"
-                                  th:if="${!((c.cancel_date != null and c.cancel_date != '') or c.status == 'cancelled') and c.cert_end != null and c.cert_end != '' and (result['as_of'] == null or c.cert_end.compareTo(result['as_of']) >= 0)}">유효</span>
-                            <div class="muted" th:if="${c.cancel_reason != null and c.cancel_reason != ''}"
-                                 th:text="'사유: ' + ${c.cancel_reason}">사유: 기 인증 내용과 다른 재료 사용</div>
+                            <div class="cell-body">
+                                <span class="badge badge--bad"
+                                      th:if="${(c.cancel_date != null and c.cancel_date != '') or c.status == 'cancelled'}"
+                                      th:text="${c.cancel_date != null and c.cancel_date != ''} ? '취소 ' + ${c.cancel_date} : '인증 취소'">취소 2026-06-25</span>
+                                <span class="badge badge--ok"
+                                      th:if="${!((c.cancel_date != null and c.cancel_date != '') or c.status == 'cancelled') and (c.cert_end == null or c.cert_end == '') and c.scheme == '에너지소비효율'}">유효</span>
+                                <span class="badge badge--unknown"
+                                      th:if="${!((c.cancel_date != null and c.cancel_date != '') or c.status == 'cancelled') and (c.cert_end == null or c.cert_end == '') and c.scheme != '에너지소비효율'}">기간 미상</span>
+                                <span class="badge badge--warn"
+                                      th:if="${!((c.cancel_date != null and c.cancel_date != '') or c.status == 'cancelled') and c.cert_end != null and c.cert_end != '' and result['as_of'] != null and c.cert_end.compareTo(result['as_of']) < 0}">만료</span>
+                                <span class="badge badge--ok"
+                                      th:if="${!((c.cancel_date != null and c.cancel_date != '') or c.status == 'cancelled') and c.cert_end != null and c.cert_end != '' and (result['as_of'] == null or c.cert_end.compareTo(result['as_of']) >= 0)}">유효</span>
+                                <div class="muted" style="margin-top:4px" th:if="${c.cancel_reason != null and c.cancel_reason != ''}"
+                                     th:text="'사유: ' + ${c.cancel_reason}">사유: 기 인증 내용과 다른 재료 사용</div>
+                            </div>
                         </td>
-                        <td data-label="인증사유" class="sub" th:text="${c.cert_reason}">인증사유</td>
+                        <td data-label="인증사유" class="sub" th:text="${(c.cert_reason != null and c.cert_reason != '') ? c.cert_reason : (c.cert_type ?: '—')}">인증사유</td>
                     </tr>
                     </tbody>
                 </table>

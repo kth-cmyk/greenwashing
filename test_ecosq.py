@@ -149,6 +149,58 @@ class CancelledJudgmentTest(unittest.TestCase):
         self.assertIn("다른 재료", target[0]["reason"])
         self.assertEqual(target[0]["evidence"]["cancel_date"], "2026-06-25")
 
+    def test_energy_grade_claim_verified_without_expiry(self):
+        certs = [{
+            "scheme": "에너지소비효율", "cert_no": "144221174",
+            "cert_start": "", "cert_end": "",
+            "cert_reason": "", "cert_type": "효율등급 1",
+            "status": "", "cancel_date": "", "cancel_reason": "",
+        }]
+        claims = engine.extract_claims("에너지효율 1등급 고효율 창세트")
+        results = engine.judge_claims(claims, certs, True, as_of="2026-12-14")
+        target = [r for r in results if r["claim"] == "에너지 절감·고효율 주장"]
+        self.assertTrue(target)
+        self.assertEqual(target[0]["verdict"], "확인")
+        self.assertIn("효율등급 1", target[0]["reason"])
+
+    def test_energy_grade_missing_stays_undetermined_no_false_warning(self):
+        certs = [{
+            "scheme": "환경표지", "cert_no": "12345",
+            "cert_start": "2024-01-01", "cert_end": "2027-01-01",
+            "cert_reason": "유해물질 감소", "cert_type": "",
+            "status": "", "cancel_date": "", "cancel_reason": "",
+        }]
+        claims = engine.extract_claims("에너지 절감 단열 도료")
+        results = engine.judge_claims(claims, certs, True, as_of="2026-12-14")
+        target = [r for r in results if r["claim"] == "에너지 절감·고효율 주장"]
+        self.assertTrue(target)
+        self.assertEqual(target[0]["verdict"], "판정 불가")
+
+    def test_hb_mark_verifies_voc_and_formaldehyde_directly(self):
+        certs = [{
+            "scheme": "HB마크", "cert_no": "HB2273G19-01",
+            "cert_start": "2024-01-01", "cert_end": "2027-01-01",
+            "cert_reason": "단열재 > 발포폴리스티렌단열재(비드법)", "cert_type": "♣♣♣♣♣ 최우수",
+            "status": "", "cancel_date": "", "cancel_reason": "",
+        }]
+        claims = engine.extract_claims("VOCs 저감, 포름알데히드 저감, 라돈 차단")
+        results = {r["claim"]: r for r in engine.judge_claims(claims, certs, True, as_of="2026-12-14")}
+        self.assertEqual(results["VOC(휘발성유기화합물) 저감 주장"]["verdict"], "확인")
+        self.assertEqual(results["포름알데히드 저감 주장"]["verdict"], "확인")
+        # HB마크는 라돈 시험이 아니므로 주의 유지
+        self.assertEqual(results["라돈 차단/저감 주장"]["verdict"], "주의")
+
+    def test_env_label_still_requires_reason_keywords_for_voc(self):
+        certs = [{
+            "scheme": "환경표지", "cert_no": "55555",
+            "cert_start": "2024-01-01", "cert_end": "2027-01-01",
+            "cert_reason": "자원순환성 향상", "cert_type": "",
+            "status": "", "cancel_date": "", "cancel_reason": "",
+        }]
+        claims = engine.extract_claims("VOCs 저감")
+        results = engine.judge_claims(claims, certs, True, as_of="2026-12-14")
+        self.assertEqual(results[0]["verdict"], "주의")
+
 
 if __name__ == "__main__":
     unittest.main()

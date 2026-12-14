@@ -565,20 +565,22 @@
                     <td class="center"><b th:text="${c.scheme}">환경표지</b></td>
                     <td class="center mono" th:text="${c.cert_no ?: '—'}">12345</td>
                     <td class="center mono"
-                        th:text="${(c.cert_start == null or c.cert_start == '') and (c.cert_end == null or c.cert_end == '') ? '기간 미상' : (c.cert_start ?: '—') + ' ~ ' + (c.cert_end ?: '—')}">2024-01-01 ~ 2027-01-01</td>
+                        th:text="${(c.cert_start == null or c.cert_start == '') and (c.cert_end == null or c.cert_end == '') ? (c.scheme == '에너지소비효율' ? '상시 (신고제)' : '기간 미상') : (c.cert_start ?: '—') + ' ~ ' + (c.cert_end ?: '—')}">2024-01-01 ~ 2027-01-01</td>
                     <td class="center">
                         <span class="pill pill--bad"
                               th:if="${(c.cancel_date != null and c.cancel_date != '') or c.status == 'cancelled'}"
                               th:text="${c.cancel_date != null and c.cancel_date != ''} ? '취소 ' + ${c.cancel_date} : '인증 취소'">취소</span>
+                        <span class="pill pill--ok"
+                              th:if="${!((c.cancel_date != null and c.cancel_date != '') or c.status == 'cancelled') and (c.cert_end == null or c.cert_end == '') and c.scheme == '에너지소비효율'}">유효</span>
                         <span class="pill pill--unknown"
-                              th:if="${!((c.cancel_date != null and c.cancel_date != '') or c.status == 'cancelled') and (c.cert_end == null or c.cert_end == '')}">기간 미상</span>
+                              th:if="${!((c.cancel_date != null and c.cancel_date != '') or c.status == 'cancelled') and (c.cert_end == null or c.cert_end == '') and c.scheme != '에너지소비효율'}">기간 미상</span>
                         <span class="pill pill--warn"
                               th:if="${!((c.cancel_date != null and c.cancel_date != '') or c.status == 'cancelled') and c.cert_end != null and c.cert_end != '' and result['as_of'] != null and c.cert_end.compareTo(result['as_of']) < 0}">만료</span>
                         <span class="pill pill--ok"
                               th:if="${!((c.cancel_date != null and c.cancel_date != '') or c.status == 'cancelled') and c.cert_end != null and c.cert_end != '' and (result['as_of'] == null or c.cert_end.compareTo(result['as_of']) >= 0)}">유효</span>
                     </td>
                     <td>
-                        <div th:text="${c.cert_reason ?: '—'}">사유</div>
+                        <div th:text="${(c.cert_reason != null and c.cert_reason != '') ? c.cert_reason : (c.cert_type ?: '—')}">사유</div>
                         <div class="small muted" th:if="${c.cancel_reason != null and c.cancel_reason != ''}"
                              th:text="'취소 사유: ' + ${c.cancel_reason}"></div>
                     </td>
