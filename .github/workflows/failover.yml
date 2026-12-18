@@ -77,7 +77,7 @@ jobs:
 
       - name: 2. Azure 로그인 (필요 시에만 실행)
         if: steps.probe.outputs.need_azure == 'true'
-        uses: azure/login@v2
+        uses: azure/login@v3
         with:
           creds: ${{ secrets.AZURE_CREDENTIALS }}
 
@@ -97,7 +97,10 @@ jobs:
 
           echo "⚠️ NAS 무응답(또는 강제 전환) 감지 — Azure 백업 VM 기동을 시작합니다."
           az vm start --resource-group "$AZURE_RG" --name "$AZURE_VM"
-          az vm update --resource-group "$AZURE_RG" --name "$AZURE_VM" --set tags.failover_active=true >/dev/null
+          # 태그가 없는 VM에서는 `az vm update --set tags...`가 실패하므로 전용 태그 명령 사용
+          VM_ID=$(az vm show --resource-group "$AZURE_RG" --name "$AZURE_VM" --query id -o tsv | tr -d '[:space:]')
+          az tag update --resource-id "$VM_ID" --operation merge --properties failover_active=true >/dev/null \
+            || echo "::warning::failover_active 태그 설정 실패 (전환은 계속 진행)"
 
           AZURE_IP=$(az vm show -d --resource-group "$AZURE_RG" --name "$AZURE_VM" --query publicIps -o tsv | tr -d '[:space:]')
           echo "Azure VM Public IP: $AZURE_IP"
@@ -148,11 +151,15 @@ jobs:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
         run: |
           TAG=$(az vm show --resource-group "$AZURE_RG" --name "$AZURE_VM" --query "tags.failover_active" -o tsv 2>/dev/null | tr -d '[:space:]')
+          # 태그가 없으면 조회 결과가 비어 있거나 null로 나올 수 있어 정규화한다.
+          case "$TAG" in null|None|"(null)") TAG="" ;; esac
           echo "VM tag failover_active=${TAG:-none}"
 
           if [ "${{ steps.probe.outputs.mode }}" = "stop_azure" ] || [ "$TAG" = "true" ]; then
             echo "✅ NAS 정상 복구(또는 수동 중지 요청) — Azure VM을 할당 해제하여 크레딧을 절약합니다."
-            az vm update --resource-group "$AZURE_RG" --name "$AZURE_VM" --set tags.failover_active=false >/dev/null || true
+            VM_ID=$(az vm show --resource-group "$AZURE_RG" --name "$AZURE_VM" --query id -o tsv | tr -d '[:space:]')
+            az tag update --resource-id "$VM_ID" --operation merge --properties failover_active=false >/dev/null \
+              || echo "::warning::failover_active 태그 해제 실패"
             az vm deallocate --resource-group "$AZURE_RG" --name "$AZURE_VM" --no-wait
             if [ -n "$DISCORD_WEBHOOK_URL" ]; then
               curl -sS -X POST -H "Content-Type: application/json" \
