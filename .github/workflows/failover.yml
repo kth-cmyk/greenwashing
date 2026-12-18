@@ -99,7 +99,7 @@ jobs:
           az vm start --resource-group "$AZURE_RG" --name "$AZURE_VM"
           # 태그가 없는 VM에서는 `az vm update --set tags...`가 실패하므로 전용 태그 명령 사용
           VM_ID=$(az vm show --resource-group "$AZURE_RG" --name "$AZURE_VM" --query id -o tsv | tr -d '[:space:]')
-          az tag update --resource-id "$VM_ID" --operation merge --properties failover_active=true >/dev/null \
+          az tag update --resource-id "$VM_ID" --operation merge --tags failover_active=true >/dev/null \
             || echo "::warning::failover_active 태그 설정 실패 (전환은 계속 진행)"
 
           AZURE_IP=$(az vm show -d --resource-group "$AZURE_RG" --name "$AZURE_VM" --query publicIps -o tsv | tr -d '[:space:]')
@@ -158,7 +158,7 @@ jobs:
           if [ "${{ steps.probe.outputs.mode }}" = "stop_azure" ] || [ "$TAG" = "true" ]; then
             echo "✅ NAS 정상 복구(또는 수동 중지 요청) — Azure VM을 할당 해제하여 크레딧을 절약합니다."
             VM_ID=$(az vm show --resource-group "$AZURE_RG" --name "$AZURE_VM" --query id -o tsv | tr -d '[:space:]')
-            az tag update --resource-id "$VM_ID" --operation merge --properties failover_active=false >/dev/null \
+            az tag update --resource-id "$VM_ID" --operation merge --tags failover_active=false >/dev/null \
               || echo "::warning::failover_active 태그 해제 실패"
             az vm deallocate --resource-group "$AZURE_RG" --name "$AZURE_VM" --no-wait
             if [ -n "$DISCORD_WEBHOOK_URL" ]; then
